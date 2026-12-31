@@ -111,15 +111,15 @@ describe.each(["start", "restart"] as const)("tunnel %s readiness", (stage) => {
     return await settled;
   }
 
-  it("classifies a zero-exit start with an exited rate-limited child as external", async () => {
+  it("rejects a zero-exit start with an exited rate-limited child as a NemoClaw fault", async () => {
     fs.writeFileSync(path.join(stateRoot, "tunnel/cloudflared.log"), rateLimitLog);
     const deps = fixture();
     const result = await outcome(
       waitForTunnelLifecycleReady(deps, shellResult(), stage, stateRoot),
     );
 
-    expect(result.error).toMatchObject({ message: expect.stringContaining("[Cloudflare fault]") });
-    expect(deps.skip).toHaveBeenCalledOnce();
+    expect(result.error).toMatchObject({ message: expect.stringContaining("[NemoClaw fault]") });
+    expect(deps.skip).not.toHaveBeenCalled();
     expect(deps.artifacts.writeText).toHaveBeenCalledWith(
       `cloudflared-log-after-${stage}-failure.txt`,
       rateLimitLog,
@@ -147,7 +147,195 @@ describe.each(["start", "restart"] as const)("tunnel %s readiness", (stage) => {
       waitForTunnelLifecycleReady(deps, shellResult({ exitCode: 1 }), stage, stateRoot),
     );
     expect(result.error).toMatchObject({ message: expect.stringContaining("[Cloudflare fault]") });
+    expect(deps.skip).toHaveBeenCalledOnce();
     expect(deps.events.at(-1)).toBe("stop");
+  });
+
+  it("classifies a nonzero external rate limit after clean PID rollback with launch evidence", async () => {
+    fs.writeFileSync(path.join(stateRoot, "tunnel/cloudflared.log"), rateLimitLog);
+    fs.unlinkSync(getCloudflaredPidPath(stateRoot));
+    const deps = fixture();
+    const responses: Record<string, () => ShellProbeResult> = {
+      stop: () => {
+        deps.events.push("stop");
+        return shellResult();
+      },
+      status: () => shellResult({ stdout: "cloudflared (stopped)" }),
+    };
+    deps.host.nemoclaw.mockImplementation(async (args: string[]) => responses[args[1]]());
+    const result = await outcome(
+      waitForTunnelLifecycleReady(
+        deps,
+        shellResult({
+          exitCode: 1,
+          stdout: "[services] cloudflared started (PID 4321)\n",
+          stderr:
+            "Error: Quick cloudflared tunnel (PID 4321) exited before publishing a public URL: failed to unmarshal quick Tunnel: invalid character",
+        }),
+        stage,
+        stateRoot,
+      ),
+    );
+    expect(result.error).toMatchObject({ message: expect.stringContaining("[Cloudflare fault]") });
+    expect(deps.skip).toHaveBeenCalledOnce();
+    expect(deps.events.at(-1)).toBe("stop");
+  });
+
+  it("rejects a missing PID file on nonzero failure when start never confirmed tunnel launch", async () => {
+    fs.writeFileSync(path.join(stateRoot, "tunnel/cloudflared.log"), rateLimitLog);
+    fs.unlinkSync(getCloudflaredPidPath(stateRoot));
+    const deps = fixture();
+    deps.host.nemoclaw.mockImplementation(async (args: string[]) =>
+      args[1] === "stop" ? shellResult() : shellResult({ stdout: "cloudflared (stopped)" }),
+    );
+    const result = await outcome(
+      waitForTunnelLifecycleReady(
+        deps,
+        shellResult({ exitCode: 1, stderr: "registry unreadable" }),
+        stage,
+        stateRoot,
+      ),
+    );
+    expect(result.error).toMatchObject({ message: expect.stringContaining("[NemoClaw fault]") });
+    expect(deps.skip).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      label: "still running",
+      probe: { exitCode: 0, stdout: "cloudflared tunnel --url http://localhost:18790" },
+    },
+    { label: "probe denied", probe: { exitCode: 1, stderr: "ps permission denied" } },
+  ])("rejects a PID-less rollback when the reported PID is $label", async ({ probe }) => {
+    fs.writeFileSync(path.join(stateRoot, "tunnel/cloudflared.log"), rateLimitLog);
+    fs.unlinkSync(getCloudflaredPidPath(stateRoot));
+    const deps = fixture();
+    deps.host.command.mockResolvedValue(shellResult(probe));
+    deps.host.nemoclaw.mockImplementation(async (args: string[]) =>
+      args[1] === "stop" ? shellResult() : shellResult({ stdout: "cloudflared (stopped)" }),
+    );
+    const result = await outcome(
+      waitForTunnelLifecycleReady(
+        deps,
+        shellResult({
+          exitCode: 1,
+          stdout: "[services] cloudflared started (PID 4321)\n",
+          stderr:
+            "Error: Quick cloudflared tunnel (PID 4321) exited before publishing a public URL: failed to unmarshal quick Tunnel: invalid character",
+        }),
+        stage,
+        stateRoot,
+      ),
+    );
+    expect(result.error).toMatchObject({ message: expect.stringContaining("[NemoClaw fault]") });
+    expect(deps.skip).not.toHaveBeenCalled();
+    expect(deps.host.command).toHaveBeenCalledWith(
+      "ps",
+      ["-ww", "-p", "4321", "-o", "args="],
+      expect.any(Object),
+    );
+  });
+
+  it.each(["stale-pid", "clean-rollback"] as const)(
+    "fails with registration attribution (not NemoClaw fault or skip) for the observed UUID parse error (%s)",
+    async (pidState) => {
+      const registrationLog =
+        "2026-12-11T16:07:02Z INF Requesting new quick Tunnel on trycloudflare.com...\n" +
+        "failed to parse quick Tunnel ID: invalid UUID length: 0\n";
+      fs.writeFileSync(path.join(stateRoot, "tunnel/cloudflared.log"), registrationLog);
+      const deps = fixture();
+      const prepare = {
+        "stale-pid": () => {},
+        "clean-rollback": () => {
+          fs.unlinkSync(getCloudflaredPidPath(stateRoot));
+          const responses: Record<string, () => ShellProbeResult> = {
+            stop: () => {
+              deps.events.push("stop");
+              return shellResult();
+            },
+            status: () => shellResult({ stdout: "cloudflared (stopped)" }),
+          };
+          deps.host.nemoclaw.mockImplementation(async (args: string[]) => responses[args[1]]());
+        },
+      };
+      prepare[pidState]();
+      const result = await outcome(
+        waitForTunnelLifecycleReady(
+          deps,
+          shellResult({
+            exitCode: 1,
+            stdout: "[services] cloudflared started (PID 4321)\n",
+            stderr:
+              "Error: Quick cloudflared tunnel (PID 4321) exited before publishing a public URL: failed to parse quick Tunnel ID: invalid UUID length: 0",
+          }),
+          stage,
+          stateRoot,
+        ),
+      );
+      expect(result.error).toMatchObject({
+        message: expect.stringContaining("[Cloudflared registration failure]"),
+      });
+      expect(result.error.message).not.toContain("[NemoClaw fault]");
+      expect(result.error.message).toContain("invalid UUID length: 0");
+      expect(deps.skip).not.toHaveBeenCalled();
+      expect(deps.artifacts.writeJson).toHaveBeenCalledWith(
+        `tunnel-${stage}-failure.json`,
+        expect.objectContaining({ classification: "cloudflared_registration" }),
+      );
+      expect(deps.events.at(-1)).toBe("stop");
+    },
+  );
+
+  it.each(["unrecognized child failure", "invalid UUID length: 0"])(
+    "keeps a cleanly failed nonzero child with an unclassified log unresolved (%s)",
+    async (logText) => {
+      fs.writeFileSync(path.join(stateRoot, "tunnel/cloudflared.log"), logText);
+      const deps = fixture();
+      const result = await outcome(
+        waitForTunnelLifecycleReady(
+          deps,
+          shellResult({
+            exitCode: 1,
+            stdout: "[services] cloudflared started (PID 4321)\n",
+            stderr: `Error: Quick cloudflared tunnel (PID 4321) exited before publishing a public URL: ${logText}`,
+          }),
+          stage,
+          stateRoot,
+        ),
+      );
+      expect(result.error).toMatchObject({
+        message: expect.stringContaining("[Unresolved tunnel failure]"),
+      });
+      expect(result.error.message).not.toContain("[NemoClaw fault]");
+      expect(deps.skip).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not classify a numeric PID like 503 as an HTTP 503 Cloudflare fault", async () => {
+    fs.writeFileSync(path.join(stateRoot, "tunnel/cloudflared.log"), "unrecognized child failure");
+    fs.writeFileSync(getCloudflaredPidPath(stateRoot), "503");
+    const deps = fixture({ statusPid: 503 });
+    deps.host.nemoclaw.mockImplementation(async (args: string[]) =>
+      args[1] === "stop" ? shellResult() : shellResult({ stdout: "cloudflared (stale PID 503)" }),
+    );
+    const result = await outcome(
+      waitForTunnelLifecycleReady(
+        deps,
+        shellResult({
+          exitCode: 1,
+          stdout: "[services] cloudflared started (PID 503)\n",
+          stderr:
+            "Error: Quick cloudflared tunnel (PID 503) exited before publishing a public URL: unrecognized child failure",
+        }),
+        stage,
+        stateRoot,
+      ),
+    );
+    expect(result.error).toMatchObject({
+      message: expect.stringContaining("[Unresolved tunnel failure]"),
+    });
+    expect(result.error.message).not.toContain("[Cloudflare fault]");
+    expect(deps.skip).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -260,7 +448,7 @@ describe.each(["start", "restart"] as const)("tunnel %s readiness", (stage) => {
       shellResult({ stdout: "cloudflared tunnel --url http://localhost:18790" }),
     );
     const result = await outcome(
-      waitForTunnelLifecycleReady(deps, shellResult(), stage, stateRoot),
+      waitForTunnelLifecycleReady(deps, shellResult({ exitCode: 1 }), stage, stateRoot),
     );
     expect(result.error).toMatchObject({ message: expect.stringContaining("[Cloudflare fault]") });
     expect(deps.skip).toHaveBeenCalledOnce();
@@ -309,11 +497,35 @@ describe.each(["start", "restart"] as const)("tunnel %s readiness", (stage) => {
     expect(deps.skip).not.toHaveBeenCalled();
   });
 
-  it("returns the verified live PID and URL without cleanup", async () => {
-    const deps = fixture({ alive: true, statusUrl: tunnelUrl });
-    const result = await waitForTunnelLifecycleReady(deps, shellResult(), stage, stateRoot);
-    expect(result).toMatchObject({ pid: 4321, tunnelUrl });
+  it.each([
+    tunnelUrl,
+    "https://weed-preliminary-feeling-permission.z1.trycloudflare.com/",
+    "https://fixture.z1.trycloudflare.com/dashboard?view=main",
+  ])("returns the verified live PID and URL %s without cleanup", async (statusUrl) => {
+    const deps = fixture({ alive: true, statusUrl });
+    const result = await outcome(
+      waitForTunnelLifecycleReady(deps, shellResult(), stage, stateRoot),
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.value).toMatchObject({ pid: 4321, tunnelUrl: statusUrl });
     expect(deps.events).toEqual([]);
+    expect(deps.skip).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "https://fixture.trycloudflare.com.attacker.invalid/",
+    "https://fixture.z1.trycloudflare.com.attacker.invalid/",
+    "https://fixture.z1.trycloudflare.com@attacker.invalid/",
+    "https://user@fixture.z1.trycloudflare.com/",
+    "https://fixture.z1.trycloudflare.com:8443/",
+    "https://fixture..z1.trycloudflare.com/",
+    "http://fixture.z1.trycloudflare.com/",
+  ])("rejects a live PID with invalid public URL %s", async (statusUrl) => {
+    const deps = fixture({ alive: true, statusUrl });
+    const result = await outcome(
+      waitForTunnelLifecycleReady(deps, shellResult(), stage, stateRoot),
+    );
+    expect(result.error).toMatchObject({ message: expect.stringContaining("[NemoClaw fault]") });
     expect(deps.skip).not.toHaveBeenCalled();
   });
 
@@ -334,14 +546,19 @@ describe("tunnel lifecycle readiness wiring", () => {
     vi.unstubAllEnvs();
   });
 
-  it.each([false, true])(
-    "preserves the contract when restart rate limiting is %s",
-    async (rateLimited) => {
+  it.each([
+    { condition: "a zoned restart succeeds", rateLimited: false, retainStoppedUrl: false },
+    { condition: "restart is rate limited", rateLimited: true, retainStoppedUrl: false },
+    { condition: "stop retains a zoned URL", rateLimited: false, retainStoppedUrl: true },
+  ])(
+    "preserves the complete tunnel lifecycle contract when $condition",
+    async ({ rateLimited, retainStoppedUrl }) => {
       const home = fs.mkdtempSync(path.join(os.tmpdir(), "tunnel-contract-"));
       vi.stubEnv("HOME", home);
       vi.stubEnv("NEMOCLAW_E2E_KEEP_SANDBOX", "0");
       vi.useFakeTimers();
       const tunnelUrl = "https://current.trycloudflare.com/";
+      const restartedUrl = "https://replacement.z1.trycloudflare.com/";
       let starts = 0;
       let running = false;
       const artifacts = {
@@ -378,13 +595,30 @@ describe("tunnel lifecycle readiness wiring", () => {
               starts += 1;
               running = !(rateLimited && starts === 2);
               const pidFile = getCloudflaredPidPath();
+              const pid = 4320 + starts;
               fs.mkdirSync(path.dirname(pidFile), { recursive: true });
-              fs.writeFileSync(pidFile, String(4320 + starts));
               fs.writeFileSync(
                 path.join(path.dirname(pidFile), "cloudflared.log"),
-                running ? tunnelUrl : "failed to unmarshal quick Tunnel: 429 Too Many Requests",
+                running
+                  ? starts === 1
+                    ? tunnelUrl
+                    : restartedUrl
+                  : "failed to unmarshal quick Tunnel: 429 Too Many Requests",
               );
-              return shellResult();
+              const finishStart = running
+                ? () => {
+                    fs.writeFileSync(pidFile, String(pid));
+                    return shellResult();
+                  }
+                : () => {
+                    fs.rmSync(pidFile, { force: true });
+                    return shellResult({
+                      exitCode: 1,
+                      stdout: `[services] cloudflared started (PID ${pid})\n`,
+                      stderr: `Error: Quick cloudflared tunnel (PID ${pid}) exited before publishing a public URL: failed to unmarshal quick Tunnel: 429 Too Many Requests`,
+                    });
+                  };
+              return finishStart();
             },
             "tunnel stop": () => {
               running = false;
@@ -393,8 +627,8 @@ describe("tunnel lifecycle readiness wiring", () => {
             "tunnel status": () =>
               shellResult({
                 stdout: running
-                  ? `cloudflared (PID ${4320 + starts})\n${tunnelUrl}`
-                  : `cloudflared (stale PID ${4320 + starts})`,
+                  ? `cloudflared (PID ${4320 + starts})\n${starts === 1 ? tunnelUrl : restartedUrl}`
+                  : `cloudflared (stopped)${retainStoppedUrl ? `\n${restartedUrl}` : ""}`,
               }),
           };
           return (responses[args.slice(0, 2).join(" ")] ?? shellResult)();
@@ -420,11 +654,15 @@ describe("tunnel lifecycle readiness wiring", () => {
         );
         await vi.runAllTimersAsync();
         const error = await settled;
-        expect(starts).toBe(2);
+        expect(starts).toBe(retainStoppedUrl ? 1 : 2);
         expect(error).toEqual(
           rateLimited
             ? expect.objectContaining({ message: expect.stringContaining("[Cloudflare fault]") })
-            : undefined,
+            : retainStoppedUrl
+              ? expect.objectContaining({
+                  message: expect.stringContaining("tunnel URL must be absent"),
+                })
+              : undefined,
         );
         expect(artifacts.writeText.mock.calls).toEqual(
           rateLimited
@@ -438,12 +676,16 @@ describe("tunnel lifecycle readiness wiring", () => {
         );
         const destroyCalls = host.nemoclaw.mock.calls.filter(([args]) => args[1] === "destroy");
         expect(destroyCalls.map(([args]) => args)).toEqual(
-          rateLimited ? [] : [["e2e-tunnel-life", "destroy", "--no-cleanup-gateway"]],
+          rateLimited || retainStoppedUrl
+            ? []
+            : [["e2e-tunnel-life", "destroy", "--no-cleanup-gateway"]],
         );
         expect(fixtures.progress.phase).toHaveBeenLastCalledWith(
-          rateLimited
-            ? "restart the tunnel before sandbox destruction"
-            : "destroy the sandbox without stopping the host tunnel",
+          retainStoppedUrl
+            ? "stop the tunnel and confirm status removal"
+            : rateLimited
+              ? "restart the tunnel before sandbox destruction"
+              : "destroy the sandbox without stopping the host tunnel",
         );
         expect((await cleanup.runAll()).failures).toEqual([]);
         expect(host.cleanupSandbox).toHaveBeenCalledOnce();
@@ -616,16 +858,20 @@ describe("tunnel lifecycle cloudflared log attribution", () => {
     }
   });
 
-  it("classifies only the gateway-scoped host-side cloudflared log", () => {
+  it.each([
+    { url: "https://current.trycloudflare.com", classification: "nemoclaw_capture_bug" },
+    { url: "https://current.z1.trycloudflare.com", classification: "nemoclaw_capture_bug" },
+    { url: "https://current.trycloudflare.com.attacker.invalid", classification: "unknown" },
+  ])("classifies the gateway-scoped log containing $url", ({ url, classification }) => {
     const logRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tunnel-lifecycle-logs-"));
     const tunnelDir = path.join(logRoot, "tunnel");
     fs.mkdirSync(tunnelDir, { recursive: true });
     const tunnelLog = path.join(tunnelDir, "cloudflared.log");
-    fs.writeFileSync(tunnelLog, "https://current.trycloudflare.com\n");
+    fs.writeFileSync(tunnelLog, `${url}\n`);
 
     try {
       expect(getCloudflaredLogPath(logRoot, "e2e-tunnel-life")).toBe(tunnelLog);
-      expect(classifyCloudflaredLog(logRoot, "e2e-tunnel-life")).toBe("nemoclaw_capture_bug");
+      expect(classifyCloudflaredLog(logRoot, "e2e-tunnel-life")).toBe(classification);
     } finally {
       fs.rmSync(logRoot, { recursive: true, force: true });
     }
@@ -675,6 +921,27 @@ describe("tunnel lifecycle cloudflared log attribution", () => {
 
     try {
       expect(classifyCloudflaredLog(logRoot, "e2e-tunnel-life")).toBe("cloudflare");
+    } finally {
+      fs.rmSync(logRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("classifies the observed quick-tunnel ID UUID parse error separately from generic UUID errors", () => {
+    const logRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tunnel-lifecycle-logs-"));
+    const tunnelDir = path.join(logRoot, "tunnel");
+    fs.mkdirSync(tunnelDir, { recursive: true });
+    const logPath = path.join(tunnelDir, "cloudflared.log");
+
+    try {
+      fs.writeFileSync(
+        logPath,
+        "2026-12-11T16:07:02Z INF Requesting new quick Tunnel on trycloudflare.com...\n" +
+          "failed to parse quick Tunnel ID: invalid UUID length: 0\n",
+      );
+      expect(classifyCloudflaredLog(logRoot, "e2e-tunnel-life")).toBe("cloudflared_registration");
+
+      fs.writeFileSync(logPath, "invalid UUID length: 0\n");
+      expect(classifyCloudflaredLog(logRoot, "e2e-tunnel-life")).toBe("unknown");
     } finally {
       fs.rmSync(logRoot, { recursive: true, force: true });
     }

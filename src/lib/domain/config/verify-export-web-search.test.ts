@@ -167,7 +167,7 @@ describe("Tavily export source verification", () => {
     expect(exportWebSearchBinding(value.registry)).toBeUndefined();
     expect(findings(verify(value))).toContainEqual(
       expect.objectContaining({
-        field: "spec.sandboxes[].integrations.webSearch",
+        field: "source.webSearch",
         category: "unsupported",
       }),
     );

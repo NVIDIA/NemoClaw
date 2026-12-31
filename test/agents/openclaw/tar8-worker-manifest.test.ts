@@ -58,7 +58,7 @@ function extractReviewedTar(tar: string) {
       "-xzf",
       path.resolve(
         import.meta.dirname,
-        "../../../tools/mcp-tool-discovery-runtime/npm-cache-seed/tar-8.1.0.tgz",
+        "../../../tools/mcp-tool-discovery-runtime/npm-cache-seed/tar-8.1.6.tgz",
       ),
       "-C",
       tar,

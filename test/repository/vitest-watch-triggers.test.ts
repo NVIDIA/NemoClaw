@@ -309,6 +309,7 @@ describe("Vitest opaque-input watch triggers", () => {
       "test/agents/deepagents/langchain-deepagents-code-image.test.ts",
       "test/agents/deepagents/dcode-base-image-workflow.test.ts",
       "test/agents/deepagents/langchain-deepagents-code-nemotron-profile-plugin.test.ts",
+      "test/agents/deepagents/dcode-shell-cancellation.test.ts",
       "src/lib/onboard/managed-startup-profile.test.ts",
       "test/mcp/mcp-tool-discovery-image-contract.test.ts",
     ]);
@@ -329,6 +330,8 @@ describe("Vitest opaque-input watch triggers", () => {
       "src/lib/actions/sandbox/gateway-restart-hermes-drift.test.ts",
       "test/agents/hermes/hermes-restart-config-seal-write-lock.test.ts",
       "test/agents/hermes/hermes-nvidia-restore-validation.test.ts",
+      "test/agents/hermes/hermes-snapshot-integrity.test.ts",
+      "test/state/snapshot-hermes-integrity.test.ts",
     ]);
     expect(triggeredBy("agents/hermes/mcp-config-transaction.py")).toEqual([
       "src/lib/actions/sandbox/gateway-restart-hermes-drift.test.ts",
@@ -357,6 +360,7 @@ describe("Vitest opaque-input watch triggers", () => {
       "test/e2e/support/managed-podman-docker-guard.test.ts",
       "test/inference/managed/managed-image-mcp-bridge-publication.test.ts",
       "test/inference/managed/managed-image-publication-workflow.test.ts",
+      "test/inference/managed/managed-image-publication-promotion.test.ts",
       "test/e2e-runtime/pull-public-exact-digest.test.ts",
     ]);
     expect(triggeredBy("test/e2e/live/managed-image-activation-e2e-helpers.ts")).toEqual([
@@ -390,6 +394,10 @@ describe("Vitest opaque-input watch triggers", () => {
       "test/inference/managed/managed-image-publication-workflow.test.ts",
       "test/agents/deepagents/dcode-base-image-workflow.test.ts",
     ]);
+    expect(triggeredBy("scripts/checks/inspect-published-manifest-raw.sh")).toEqual([
+      "test/platform/images/inspect-published-manifest-raw.test.ts",
+      "test/inference/managed/managed-image-publication-promotion.test.ts",
+    ]);
     expect(triggeredBy("scripts/checks/pull-public-exact-digest.sh")).toEqual([
       "test/e2e-runtime/pull-public-exact-digest.test.ts",
       "test/inference/managed/managed-image-publication-workflow.test.ts",
@@ -405,6 +413,17 @@ describe("Vitest opaque-input watch triggers", () => {
     expect(triggeredBy(".github/workflows/e2e.yaml")).toEqual([
       ...E2E_WORKFLOW_CONTRACTS,
       "test/e2e/support/openshell-sdk-install.test.ts",
+      "test/e2e/support/public-fixture-consumer-workflow.test.ts",
+    ]);
+    expect(triggeredBy("tools/e2e/public-fixture-consumer-workflow.mts")).toEqual([
+      ...E2E_WORKFLOW_CONTRACTS,
+      "test/e2e/support/openshell-sdk-install.test.ts",
+      "test/e2e/support/public-fixture-consumer-workflow.test.ts",
+    ]);
+    expect(triggeredBy(".github/workflows/e2e-public-fixture-consumer.yaml")).toEqual([
+      ...E2E_WORKFLOW_CONTRACTS,
+      "test/e2e/support/openshell-sdk-install.test.ts",
+      "test/e2e/support/public-fixture-consumer-workflow.test.ts",
     ]);
     expect(triggeredBy(".github/workflows/e2e-standard-profile.yaml")).toEqual([
       "test/e2e/support/standard-profile-workflow-boundary.test.ts",

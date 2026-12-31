@@ -40,7 +40,14 @@ const TLS = [
   "REQUESTS_CA_BUNDLE",
 ];
 
-const TOOLCHAIN = ["DOCKER_HOST", "KUBECONFIG", "SSH_AUTH_SOCK", "RUST_LOG", "RUST_BACKTRACE"];
+const TOOLCHAIN = [
+  "DOCKER_HOST",
+  "KUBECONFIG",
+  "SSH_AUTH_SOCK",
+  "RUST_LOG",
+  "RUST_BACKTRACE",
+  "WSL_INTEROP",
+];
 
 export const SUBPROCESS_ENV_ALLOWED_NAMES: readonly string[] = Object.freeze([
   ...SYSTEM,

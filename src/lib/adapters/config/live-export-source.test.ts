@@ -300,11 +300,12 @@ describe("live export snapshot reader", () => {
       const sandbox = document.spec.sandboxes.alpha!;
       expect(sandbox.harness.kind).toBe(`nvidia.fabric.${agent}`);
       expect(document.spec.integrations).toEqual({
-        "tavily-search": {
-          kind: "webSearch",
-          provider: "tavily",
+        "tavily-search": expect.objectContaining({
+          kind: "api",
+          endpoints: ["https://api.tavily.com"],
           credential: { env: "TAVILY_API_KEY" },
-        },
+          sandboxEnv: "TAVILY_API_KEY",
+        }),
       });
       expect(sandbox.agent.integrationRefs).toEqual(["tavily-search"]);
       expect(raw.getProvider.mock.calls.map(([request]) => request.name)).toEqual([
@@ -413,10 +414,11 @@ describe("live export snapshot reader", () => {
     expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
     const yaml = writeStdout.mock.calls[0]![0];
     const document = asExportedConfig(YAML.parse(yaml));
-    expect(document.spec.integrations?.["brave-search"]).toEqual({
-      kind: "webSearch",
-      provider: "brave",
+    expect(document.spec.integrations?.["brave-search"]).toMatchObject({
+      kind: "api",
+      endpoints: ["https://api.search.brave.com"],
       credential: { env: "BRAVE_API_KEY" },
+      sandboxEnv: "BRAVE_API_KEY",
     });
     expect(Object.keys(document.spec.inferenceProviders)).toHaveLength(1);
     expect(search.readCredential).not.toHaveBeenCalled();
@@ -1159,10 +1161,11 @@ describe("live export snapshot reader", () => {
       expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
       const yaml = writeStdout.mock.calls[0]?.[0] ?? "";
       const document = asExportedConfig(YAML.parse(yaml));
-      // v1 has no confirmed OTLP equivalent, so the settings are left out and reported.
+      // v1 has no confirmed OTLP equivalent, so OTLP is left out while dashboard.port exports.
       expect(document.spec.sandboxes.alpha?.harness).toEqual({
         kind: "nvidia.fabric.openclaw",
         runtime: { timeout_seconds: 600 },
+        settings: { interfaces: { dashboard: { port: 18789 } }, tools: { toolSearch: true } },
       });
       // The report header names the omitted OTLP settings; the document must not carry them.
       expect(JSON.stringify(document)).not.toContain("otlp");
@@ -1435,10 +1438,10 @@ describe("dashboard export observation", () => {
     const yaml = writeStdout.mock.calls[0]?.[0] ?? "";
     expect(yaml).not.toContain(readFailureCanary);
     const document = asExportedConfig(YAML.parse(yaml));
-    // Interfaces and tool disclosure have no exact v1 equivalent, so they are reported, not exported.
     expect(document.spec.sandboxes.alpha?.harness).toEqual({
       kind: "nvidia.fabric.openclaw",
       runtime: { timeout_seconds: 600 },
+      settings: { interfaces: { dashboard: { port: 19000 } }, tools: { toolSearch: false } },
     });
     expect(document.spec.sandboxes.alpha!.agent).not.toHaveProperty("tools");
   });

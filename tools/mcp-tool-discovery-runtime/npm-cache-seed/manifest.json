@@ -380,10 +380,10 @@
       "size": 2176
     },
     {
-      "archive": "tar-8.1.0.tgz",
-      "integrity": "sha512-0QsCa04wk0hddEWM4hSNMtgewhgvFTW+KzMKJzsSIGO2/snEWyaD9s72p9Is8SXHvbd6sxjInzzT39/yxOWTTw==",
-      "resolved": "https://registry.npmjs.org/tar/-/tar-8.1.0.tgz",
-      "size": 722954
+      "archive": "tar-8.1.6.tgz",
+      "integrity": "sha512-OVLuLW96E2xmF6Ch6ej2wp8l0weK3i/fqilEyzsk59B3lCIOEXo4UvM4nTJ/Im2n9f+7MnJTzDY3BItdNkt/+Q==",
+      "resolved": "https://registry.npmjs.org/tar/-/tar-8.1.6.tgz",
+      "size": 759663
     },
     {
       "archive": "tinybench-2.9.0.tgz",
@@ -483,7 +483,7 @@
     }
   ],
   "kind": "nemoclaw-locked-npm-cache-seed-v1",
-  "lockSha256": "6f18a54af4d00ec9b12f570e20f0bea3795d849dfc6ff468acf2c90699755e9e",
+  "lockSha256": "fc91a9e9d75e4d4a16dc0f42ea88e410559d190bb21981b4c6abd8c0d3ea4c8e",
   "target": {
     "cpu": "x64",
     "libc": "glibc",

@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  expandPublicFixtureConsumers,
+  PUBLIC_FIXTURE_CONSUMER_PATH,
+} from "./public-fixture-consumer-workflow.mts";
 import { validateDgxStationDispatchBoundary } from "./dgx-station-workflow-boundary.mts";
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
@@ -54,7 +58,6 @@ import {
   type E2eGatewayRuntime,
   type E2eGatewayRuntimeSupport,
 } from "./gateway-runtime.mts";
-import { validateStandardProfileWorkflowBoundary } from "./standard-profile-workflow-boundary.mts";
 import {
   isReviewedOpenShellSdkInstallStep,
   REVIEWED_OPEN_SHELL_SDK_INSTALL_STEP,
@@ -162,11 +165,8 @@ export interface FocusedE2eJob {
   matchedFiles: string[];
 }
 
-export interface StagingBrevLaunchableDispatchEvaluation {
-  runLaunchableE2e: boolean;
-}
-
 type CachedFreeStandingJobsInventory = {
+  fixtureConsumerSha256: string;
   mtimeMs: number;
   size: number;
   inventory: FreeStandingJobsInventory;
@@ -238,8 +238,8 @@ const TRUSTED_DOCKER_HUB_PREDICATE =
 const GUARDED_DOCKER_HUB_AUTH_REQUIRED = `\${{ ${TRUSTED_DOCKER_HUB_PREDICATE} && '1' || '0' }}`;
 const GUARDED_DOCKER_HUB_USERNAME = `\${{ ${TRUSTED_DOCKER_HUB_PREDICATE} && secrets.DOCKERHUB_USERNAME || '' }}`;
 const GUARDED_DOCKER_HUB_TOKEN = `\${{ ${TRUSTED_DOCKER_HUB_PREDICATE} && secrets.DOCKERHUB_TOKEN || '' }}`;
-const GUARDED_HERMES_E2E_INFERENCE_KEY = `\${{ github.repository == 'NVIDIA/NemoClaw' && github.event_name == 'workflow_dispatch' && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && (inputs.inference_mode || 'mock') != 'mock' && secrets.NVIDIA_INFERENCE_API_KEY || '' }}`;
-const GUARDED_LIVE_E2E_INFERENCE_KEY = `\${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.NVIDIA_INFERENCE_API_KEY || '' }}`;
+const GUARDED_HERMES_E2E_INFERENCE_KEY = `\${{ github.repository == 'NVIDIA/NemoClaw' && github.event_name == 'workflow_dispatch' && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && (inputs.inference_mode || 'mock') != 'mock' && secrets.OPENROUTER_API_KEY || '' }}`;
+const GUARDED_LIVE_E2E_INFERENCE_KEY = `\${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.NVIDIA_API_KEY || '' }}`;
 const RUNNER_ROUTING_OUTPUT = "${{ steps.runner_routing.outputs.runner_routing }}";
 const RUNNER_ROUTING_STEP_NAME = "Build trusted larger-runner routing";
 const RUNNER_ROUTING_SCRIPT = [
@@ -743,25 +743,42 @@ function cloneFreeStandingJobsInventory(
 export function validateFreeStandingWorkflowInventory(
   workflowPath = DEFAULT_E2E_WORKFLOW_PATH,
 ): string[] {
-  const workflow = readWorkflowRecord(workflowPath);
-  return deriveFreeStandingJobsInventoryFromJobs(asRecord(workflow.jobs)).errors;
+  const expanded = expandPublicFixtureConsumers(readWorkflowRecord(workflowPath));
+  return [
+    ...expanded.errors,
+    ...deriveFreeStandingJobsInventoryFromJobs(asRecord(expanded.workflow.jobs)).errors,
+  ];
 }
 
 export function readFreeStandingJobsInventory(
   workflowPath = DEFAULT_E2E_WORKFLOW_PATH,
 ): FreeStandingJobsInventory {
   const stats = statSync(workflowPath);
+  const consumerSource = readFileSync(PUBLIC_FIXTURE_CONSUMER_PATH, "utf8");
+  const fixtureConsumerSha256 = createHash("sha256").update(consumerSource).digest("hex");
   const cached = freeStandingJobsInventoryCache.get(workflowPath);
-  if (cached && cached.mtimeMs === stats.mtimeMs && cached.size === stats.size) {
+  if (
+    cached &&
+    cached.mtimeMs === stats.mtimeMs &&
+    cached.size === stats.size &&
+    cached.fixtureConsumerSha256 === fixtureConsumerSha256
+  ) {
     return cloneFreeStandingJobsInventory(cached.inventory);
   }
 
-  const workflow = readWorkflowRecord(workflowPath);
-  const { errors, inventory } = deriveFreeStandingJobsInventoryFromJobs(asRecord(workflow.jobs));
+  const expanded = expandPublicFixtureConsumers(
+    readWorkflowRecord(workflowPath),
+    YAML.parse(consumerSource),
+  );
+  const { errors, inventory } = deriveFreeStandingJobsInventoryFromJobs(
+    asRecord(expanded.workflow.jobs),
+  );
+  errors.push(...expanded.errors);
   if (errors.length > 0) {
     throw new Error(`Invalid free-standing workflow inventory:\n${errors.join("\n")}`);
   }
   freeStandingJobsInventoryCache.set(workflowPath, {
+    fixtureConsumerSha256,
     mtimeMs: stats.mtimeMs,
     size: stats.size,
     inventory: cloneFreeStandingJobsInventory(inventory),
@@ -916,30 +933,6 @@ export function evaluateE2eWorkflowDispatchSelectors(input: {
     selectedFreeStandingJobs: [...selectedFreeStandingJobs].sort(),
     registryTargets,
     liveTargetsRun: registryTargets.length > 0,
-  };
-}
-
-export function evaluateStagingBrevLaunchableDispatch(input: {
-  eventName: "push" | "workflow_dispatch";
-  includeStagingBrevLaunchable?: boolean;
-  jobs?: string;
-  targets?: string;
-  trustedMain?: boolean;
-}): StagingBrevLaunchableDispatchEvaluation {
-  const jobs = input.jobs ?? "";
-  const targets = input.targets ?? "";
-  const fullDispatch =
-    input.eventName === "workflow_dispatch" &&
-    input.includeStagingBrevLaunchable === true &&
-    jobs === "" &&
-    targets === "";
-  const explicitlySelected =
-    input.eventName === "workflow_dispatch" && jobs === "staging-brev-launchable" && targets === "";
-  const requested = fullDispatch || explicitlySelected;
-  const trustedMain = input.trustedMain !== false;
-
-  return {
-    runLaunchableE2e: requested && trustedMain,
   };
 }
 
@@ -1290,7 +1283,7 @@ function requireNoDispatchInputInterpolation(
 }
 
 function selectedJobsCondition(jobName: string): string {
-  return `\${{ contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), '${jobName}') }}`;
+  return `\${{ ${["mcp-bridge", "openshell-credential-generation-window"].includes(jobName) ? "always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && " : ""}contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), '${jobName}') }}`;
 }
 
 function validateFreeStandingJobSelector(
@@ -1304,7 +1297,7 @@ function validateFreeStandingJobSelector(
   const expectedNeeds =
     jobName === "external-gateway-health"
       ? ["generate-matrix", "package-openshell-sdk"]
-      : jobName === "mcp-bridge"
+      : jobName === "mcp-bridge" || jobName === "openshell-credential-generation-window"
         ? ["base-image-publication", "generate-matrix", "package-openshell-sdk"]
         : jobName === "mcp-bridge-dev"
           ? [
@@ -1392,6 +1385,12 @@ function validateHostedCompatibleInferenceFlag(
   }
   if (jobEnv.NEMOCLAW_E2E_USE_HOSTED_INFERENCE !== "1") {
     errors.push(`${jobName} job must enable hosted-compatible inference mode`);
+  }
+}
+
+function validateLiveHostedEndpoint(errors: string[], jobEnv: WorkflowRecord): void {
+  if (jobEnv.NEMOCLAW_ENDPOINT_URL !== "https://integrate.api.nvidia.com/v1") {
+    errors.push("live E2E endpoint must be the public NVIDIA endpoint its credential belongs to");
   }
 }
 
@@ -1743,27 +1742,18 @@ function validateDockerHubAuthBoundary(errors: string[], jobs: WorkflowRecord): 
             (step) => step.name === "Build candidate CLI and shared policy boundary",
           )
         : -1;
-    const pinnedV1ToolchainIndex =
-      jobName === "live" || jobName === "hermes-e2e"
-        ? workflowSteps.findIndex(
-            (step) => step.name === "Set up pinned v1 compatibility toolchain",
-          )
-        : -1;
     const authIndex = workflowSteps.indexOf(auth);
     const cleanupIndex = workflowSteps.indexOf(cleanup);
     const expectedAuthIndex =
-      jobName === "live" || jobName === "hermes-e2e"
-        ? pinnedV1ToolchainIndex + 1
-        : jobName === "hermes-gpu-startup"
-          ? checkoutIndex + 3
-          : jobName === "managed-image-protected-runtime"
-            ? protectedCacheDownloadIndex + 1
-            : jobName === "managed-image-multiarch-startup"
-              ? sharedBoundaryBuildIndex + 1
-              : checkoutIndex + 1;
+      jobName === "hermes-gpu-startup"
+        ? checkoutIndex + 3
+        : jobName === "managed-image-protected-runtime"
+          ? protectedCacheDownloadIndex + 1
+          : jobName === "managed-image-multiarch-startup"
+            ? sharedBoundaryBuildIndex + 1
+            : checkoutIndex + 1;
     if (
       checkoutIndex < 0 ||
-      ((jobName === "live" || jobName === "hermes-e2e") && pinnedV1ToolchainIndex < 0) ||
       (jobName === "managed-image-protected-runtime" && protectedCacheDownloadIndex < 0) ||
       (jobName === "managed-image-multiarch-startup" && sharedBoundaryBuildIndex < 0) ||
       authIndex !== expectedAuthIndex
@@ -1773,9 +1763,7 @@ function validateDockerHubAuthBoundary(errors: string[], jobs: WorkflowRecord): 
           ? `${jobName} Docker Hub auth must run immediately after the protected cache download`
           : jobName === "managed-image-multiarch-startup"
             ? `${jobName} Docker Hub auth must run immediately after the shared boundary build`
-            : jobName === "live" || jobName === "hermes-e2e"
-              ? `${jobName} Docker Hub auth must run immediately after the pinned v1 toolchain setup`
-              : `${jobName} Docker Hub auth must run immediately after checkout`,
+            : `${jobName} Docker Hub auth must run immediately after checkout`,
       );
     }
     if (authIndex < 0 || cleanupIndex <= authIndex) {
@@ -2025,7 +2013,7 @@ function validateStagingBrevLaunchableJob(errors: string[], jobs: WorkflowRecord
     errors.push("staging-brev-launchable must allow only trusted-main dispatches");
   }
   const expectedSelector =
-    "${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && github.event_name == 'workflow_dispatch' && ((inputs.jobs == 'staging-brev-launchable' && inputs.targets == '') || (inputs.include_staging_brev_launchable && inputs.jobs == '' && inputs.targets == '')) }}";
+    "${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && github.event_name == 'workflow_dispatch' && needs.generate-matrix.result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_workflow_jobs || '[]'), 'staging-brev-launchable') }}";
   if (job.if !== expectedSelector) {
     errors.push("staging-brev-launchable must retain trusted manual selection");
   }
@@ -2976,8 +2964,9 @@ export function validatePortableCrunWorkflow(workflow: unknown): string[] {
 
 /** Returns workflow contract violations before a caller dispatches E2E jobs with credentials or external resources. */
 export function validateE2eWorkflow(workflowValue: unknown): string[] {
-  const workflow = asRecord(workflowValue);
-  const errors: string[] = [];
+  const expanded = expandPublicFixtureConsumers(workflowValue);
+  const workflow = asRecord(expanded.workflow);
+  const errors: string[] = [...expanded.errors];
   errors.push(...validateE2eWorkspaceBootstrapBoundary(workflow));
   errors.push(...validateUploadE2eArtifactsWorkflowBoundary(workflow));
   errors.push(...validateHermesDashboardWorkflow(workflow as unknown as HermesDashboardWorkflow));
@@ -2990,7 +2979,6 @@ export function validateE2eWorkflow(workflowValue: unknown): string[] {
     ),
   );
   errors.push(...validateE2eOperationsWorkflow(workflow as unknown as OperationsWorkflow));
-  errors.push(...validateStandardProfileWorkflowBoundary(workflow));
   errors.push(...validateTrustedHermesSwapWorkflow(workflow));
   errors.push(...validateRunnerComparisonWorkflowBoundary(workflow));
   errors.push(...validateNativePodmanDockerIsolationWorkflow(workflow));
@@ -3222,6 +3210,7 @@ export function validateE2eWorkflow(workflowValue: unknown): string[] {
     errors.push("live job must set NEMOCLAW_RUN_LIVE_E2E=1");
   }
   validateHostedCompatibleInferenceFlag(errors, "live", jobEnv);
+  validateLiveHostedEndpoint(errors, jobEnv);
   if (!stringValue(jobEnv.E2E_ARTIFACT_DIR).includes("e2e-artifacts/live")) {
     errors.push("live job must write artifacts under e2e-artifacts/live");
   }

@@ -152,6 +152,7 @@ describe("rebuild filesystem restore", () => {
 
   it("migrates retired Hermes dashboard state after the whole-home transfer", async () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const verifyHermesRestoredStartup = vi.fn();
     const restore = vi
       .spyOn(snapshotRestore, "restoreRecreatedSandboxStateWithManagedAuthority")
       .mockResolvedValue({
@@ -160,6 +161,7 @@ describe("rebuild filesystem restore", () => {
         restoredFiles: [],
         failedDirs: [],
         failedFiles: [],
+        verifyHermesRestoredStartup,
       });
     const migrate = vi.fn().mockResolvedValue({ status: 0, stdout: "", stderr: "" });
 
@@ -171,11 +173,63 @@ describe("rebuild filesystem restore", () => {
         log: vi.fn(),
         migrateHermesLegacyDashboardState: migrate,
       }),
-    ).resolves.toEqual({ restoreSucceeded: true });
+    ).resolves.toEqual({ restoreSucceeded: true, verifyHermesRestoredStartup });
     expect(restore).toHaveBeenCalledOnce();
     expect(migrate).toHaveBeenCalledExactlyOnceWith("hermes", undefined);
     expect(restore.mock.invocationCallOrder[0]).toBeLessThan(migrate.mock.invocationCallOrder[0]!);
+    expect(verifyHermesRestoredStartup).toHaveBeenCalledTimes(2);
+    expect(verifyHermesRestoredStartup.mock.invocationCallOrder[0]).toBeLessThan(
+      migrate.mock.invocationCallOrder[0]!,
+    );
+    expect(migrate.mock.invocationCallOrder[0]).toBeLessThan(
+      verifyHermesRestoredStartup.mock.invocationCallOrder[1]!,
+    );
   });
+
+  it.each([
+    {
+      when: "before",
+      makeVerification: () => vi.fn().mockRejectedValue(new Error("restored startup changed")),
+      migrations: 0,
+    },
+    {
+      when: "during",
+      makeVerification: () =>
+        vi
+          .fn()
+          .mockResolvedValueOnce(undefined)
+          .mockRejectedValue(new Error("restored startup changed")),
+      migrations: 1,
+    },
+  ])(
+    "rejects a restored startup that changes $when migration",
+    async ({ makeVerification, migrations }) => {
+      vi.spyOn(console, "log").mockImplementation(() => undefined);
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const verifyHermesRestoredStartup = makeVerification();
+      vi.spyOn(
+        snapshotRestore,
+        "restoreRecreatedSandboxStateWithManagedAuthority",
+      ).mockResolvedValue({
+        success: true,
+        restoredDirs: ["."],
+        restoredFiles: [],
+        failedDirs: [],
+        failedFiles: [],
+        verifyHermesRestoredStartup,
+      });
+      const migrate = vi.fn().mockResolvedValue({ status: 0, stdout: "", stderr: "" });
+      const result = await runRebuildRestorePhase({
+        sandboxName: "hermes",
+        targetAgentType: "hermes",
+        backupManifest,
+        log: vi.fn(),
+        migrateHermesLegacyDashboardState: migrate,
+      });
+      expect(result.restoreSucceeded).toBe(false);
+      expect(migrate).toHaveBeenCalledTimes(migrations);
+    },
+  );
 
   it("fails closed when retired Hermes dashboard state cannot be migrated", async () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
@@ -267,5 +321,26 @@ describe("rebuild filesystem restore", () => {
     expect(log).toHaveBeenCalledWith(
       expect.stringContaining("error=native state archive failed validation"),
     );
+  });
+
+  it("enters and returns the OpenClaw backup-quiesce window even when no backup archive exists", async () => {
+    const restore = vi.spyOn(snapshotRestore, "restoreRecreatedSandboxStateWithManagedAuthority");
+
+    const result = await runRebuildRestorePhase({
+      sandboxName: "alpha",
+      targetAgentType: "openclaw",
+      backupManifest: null,
+      log: vi.fn(),
+    });
+
+    expect(restore).not.toHaveBeenCalled();
+    expect(restoreWindow.beginUnregisteredOpenClawBackupQuiesce).toHaveBeenCalledExactlyOnceWith(
+      "alpha",
+      undefined,
+    );
+    expect(result).toEqual({
+      restoreSucceeded: true,
+      openClawDoctorWindow: { sandboxName: "alpha", kind: "backup" },
+    });
   });
 });

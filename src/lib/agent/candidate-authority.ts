@@ -13,8 +13,8 @@ export const CANDIDATE_QUALIFICATION_RECEIPT_DIGESTS: Readonly<
   Record<CandidateManagedImageAgent, readonly string[]>
 > = Object.freeze({
   pi: Object.freeze([
-    "55882cafc1ffacb078932cac72ed0af1b0cf4300591d42bb9d2adc5614d65866",
-    "d1042b931d0bae3b26b85abe7080876333053946396ef206f91dce4123263d4e",
+    "19589333a17372146079a61ee31ba3a1737533f9d4732b2ac6bee16b95a8d089",
+    "8a66edf25c2bfcc4be4611feb7d56427051f7bb1cff12ebd14bc8bd62e9a1eba",
   ]),
 });
 

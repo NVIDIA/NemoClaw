@@ -30,6 +30,7 @@ import {
 
 import {
   OPENCLAW_OWNER_LEASE_EXECUTION_TIMEOUT_MS,
+  buildOpenClawBackupQuiesceMarkerStager,
   buildOpenClawOwnerLeaseObserver,
 } from "./openclaw-owner-lease";
 
@@ -208,21 +209,26 @@ function inspectExactCreatedRuntime(
     input.bundle.identity.id === "docker"
       ? labels["openshell.ai/managed-by"] === "openshell"
       : labels["openshell.managed"] === "true";
-  if (
-    !FULL_CONTAINER_ID_RE.test(containerId) ||
-    containerId !== target.resourceHandle.replace(/^sha256:/u, "") ||
-    !IMMUTABLE_IMAGE_ID_RE.test(image) ||
-    !managed ||
-    labels["openshell.ai/sandbox-name"] !== input.sandboxName ||
-    labels["openshell.ai/sandbox-id"] !== input.sandboxId ||
-    labels["openshell.ai/sandbox-workspace"] !== "default" ||
-    row.State?.Running !== true ||
-    row.State.Paused === true ||
-    row.State.Restarting === true ||
-    row.State.Dead === true
-  ) {
+  const predicates = {
+    "container-id-format": FULL_CONTAINER_ID_RE.test(containerId),
+    "container-id-match": containerId === target.resourceHandle.replace(/^sha256:/u, ""),
+    "image-id-format": IMMUTABLE_IMAGE_ID_RE.test(image),
+    "managed-label": managed,
+    "sandbox-name": labels["openshell.ai/sandbox-name"] === input.sandboxName,
+    "sandbox-id": labels["openshell.ai/sandbox-id"] === input.sandboxId,
+    "sandbox-workspace": labels["openshell.ai/sandbox-workspace"] === "default",
+    running: row.State?.Running === true,
+    unpaused: row.State?.Paused !== true,
+    "not-restarting": row.State?.Restarting !== true,
+    "not-dead": row.State?.Dead !== true,
+  };
+  const failed = Object.entries(predicates)
+    .filter(([, passed]) => !passed)
+    .map(([name]) => name);
+  if (failed.length > 0) {
     throw new Error(
-      "OpenShell sandbox identity did not select one exact managed-startup container.",
+      "OpenShell sandbox identity did not select one exact managed-startup container. " +
+        `Failed predicates: ${failed.join(", ")}.`,
     );
   }
   return {
@@ -762,9 +768,37 @@ export function releaseManagedStartupHoldWithRetry(release: () => void): void {
   throw failure;
 }
 
+export function stageOpenClawManagedStartupBackupQuiesce(input: {
+  readonly runtimeProvider: RuntimeProviderBundle;
+  readonly sandboxName: string;
+  readonly sandboxId: string;
+  readonly transaction: ProviderManagedStartupTransaction;
+}): void {
+  if (input.transaction.agent !== "openclaw" || input.transaction.protocol !== "identity-bound") {
+    return;
+  }
+  const runtime = inspectExactTransactionRuntime(input);
+  const script = Buffer.from(buildOpenClawBackupQuiesceMarkerStager(), "utf8");
+  const command = ["/usr/bin/env", "-i", ...FIXED_ROOT_ENV, "python3", "-I", "-"];
+  const result =
+    input.transaction.delegatedProfile !== undefined
+      ? executeOwner(runtime, command, script, 4096)
+      : executeExact(runtime, command, { input: script, timeoutMs: 30_000 });
+  if (result.status !== 0 || result.error || result.signal) {
+    throw new Error(
+      `OpenClaw backup-quiesce staging failed in exact ${input.transaction.providerId} container ${input.transaction.containerId.slice(0, 12)}${
+        commandDetail(result) ? `: ${commandDetail(result)}` : ""
+      }`,
+    );
+  }
+}
+
 /** Complete one exact-container profile application, commit, and hold release. */
 export function completeProviderManagedStartup(
-  input: Parameters<typeof applyProviderManagedStartupRootRequest>[0],
+  input: Parameters<typeof applyProviderManagedStartupRootRequest>[0] & {
+    /** Hold a recreated OpenClaw runtime in backup quiesce before releasing the startup hold. */
+    readonly holdOpenClawInBackupQuiesce?: boolean;
+  },
   options: {
     readonly onPhase?: (phase: "apply" | "commit" | "release") => void;
     /** Preserve recovery protocol metadata before a later commit or release can fail. */
@@ -773,10 +807,12 @@ export function completeProviderManagedStartup(
   operations: {
     readonly applyProviderManagedStartupRootRequest: typeof applyProviderManagedStartupRootRequest;
     readonly finalizeProviderManagedStartupSharedState: typeof finalizeProviderManagedStartupSharedState;
+    readonly stageOpenClawManagedStartupBackupQuiesce?: typeof stageOpenClawManagedStartupBackupQuiesce;
     readonly releaseProviderManagedStartupHold: typeof releaseProviderManagedStartupHold;
   } = {
     applyProviderManagedStartupRootRequest,
     finalizeProviderManagedStartupSharedState,
+    stageOpenClawManagedStartupBackupQuiesce,
     releaseProviderManagedStartupHold,
   },
 ): ProviderManagedStartupTransaction | null {
@@ -799,6 +835,16 @@ export function completeProviderManagedStartup(
     throw sharedState.failure ?? new Error("Managed startup shared-state commit failed.");
   }
   options.onPhase?.("release");
+  if (
+    input.holdOpenClawInBackupQuiesce === true &&
+    transaction.agent === "openclaw" &&
+    transaction.protocol === "identity-bound"
+  ) {
+    (
+      operations.stageOpenClawManagedStartupBackupQuiesce ??
+      stageOpenClawManagedStartupBackupQuiesce
+    )(owner);
+  }
   releaseManagedStartupHoldWithRetry(() =>
     operations.releaseProviderManagedStartupHold({
       ...owner,

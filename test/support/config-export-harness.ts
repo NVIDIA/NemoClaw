@@ -3,7 +3,10 @@
 
 import { expect, vi } from "vitest";
 import YAML from "yaml";
-import { runConfigExport } from "../../src/lib/actions/config/export";
+import {
+  runConfigExport,
+  type ConfigExportDependencies,
+} from "../../src/lib/actions/config/export";
 import {
   parseNemoClawConfigDocumentName,
   parseNemoClawConfigDocumentUid,
@@ -15,6 +18,8 @@ import { connectManagedOpenShellSdk } from "../../src/lib/adapters/openshell/sdk
 import { captureSanitizedResolvedOpenshell } from "../../src/lib/adapters/openshell/sanitized-capture";
 import { observeStableExportSource } from "../../src/lib/actions/config/observe-export-source";
 import { createLiveExportSnapshotReader } from "../../src/lib/adapters/config/live-export-source";
+import { observeLiveAgentTooling } from "../../src/lib/adapters/config/live-export-agent-tooling";
+import { emptyObservedAgentTooling } from "../../src/lib/adapters/config/live-export-agent-tooling-scripts";
 import {
   entry,
   provider,
@@ -53,6 +58,14 @@ vi.mock("../../src/lib/onboard/gateway/state-dir", () => ({
   managedGatewayStateRootOwnershipFailure: vi.fn(() => null),
   resolveGatewayStateDirForPort: vi.fn(() => "/managed/gateway"),
 }));
+vi.mock("../../src/lib/adapters/config/live-export-agent-tooling", async () => {
+  const { emptyObservedAgentTooling } = await vi.importActual<
+    typeof import("../../src/lib/adapters/config/live-export-agent-tooling-scripts")
+  >("../../src/lib/adapters/config/live-export-agent-tooling-scripts");
+  return {
+    observeLiveAgentTooling: vi.fn(async () => emptyObservedAgentTooling()),
+  };
+});
 
 export const raw = {
   getProvider: vi.fn(),
@@ -82,16 +95,28 @@ export function mockSupportedLiveSource(
   raw.getProvider.mockResolvedValue(provider());
   raw.getSandbox.mockResolvedValue(inventory(7, policyVersion));
   raw.getSandboxConfig.mockResolvedValue(configuration(appliedRevision));
+  vi.mocked(observeLiveAgentTooling).mockResolvedValue(emptyObservedAgentTooling());
 }
 
-export async function exportLiveSource() {
+export async function exportLiveSource(
+  releaseLookup: Pick<
+    ConfigExportDependencies,
+    "lookupV1ImagePin" | "latestV1Release" | "exportSkills"
+  > = {},
+  options: { readonly skillsDir?: string } = {},
+) {
   const writeStdout = vi.fn(async (_yaml: string) => {});
   const publish = vi.fn();
+  const exportSkills = vi.fn(
+    releaseLookup.exportSkills ??
+      (async (req) => ({ ok: true as const, skillsDir: req.skillsDir })),
+  );
   const result = await runConfigExport(
     {
       sandboxName: "alpha",
       documentName: parseNemoClawConfigDocumentName("alpha"),
       target: { kind: "stdout" },
+      skillsDir: options.skillsDir,
     },
     {
       observe: (name) => observeStableExportSource(name, createLiveExportSnapshotReader()),
@@ -99,9 +124,11 @@ export async function exportLiveSource() {
         parseNemoClawConfigDocumentUid("123e4567-e89b-42d3-a456-426614174001"),
       writeStdout,
       publish,
+      ...releaseLookup,
+      exportSkills,
     },
   );
-  return { result, writeStdout, publish };
+  return { result, writeStdout, publish, exportSkills };
 }
 
 export function expectExportRefusal(

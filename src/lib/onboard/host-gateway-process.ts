@@ -5,6 +5,7 @@ import { type SpawnSyncOptions, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { resolveOwnedManagedServiceGatewayRuntimeProviderId } from "./gateway/managed-service-runtime-ownership";
 import { readGatewayProcessEnvironment } from "./gateway/process-environment";
 import { readGatewayProcEntry } from "./gateway/process-proc-entry";
 
@@ -19,6 +20,7 @@ import {
   getDockerDriverGatewayRuntimeMarkerPath,
   parseDockerDriverGatewayRuntimeMarker,
   readOwnedDockerDriverGatewayRuntimeFile,
+  readOwnedDockerDriverGatewayRuntimeFileState,
   resolveDockerDriverGatewayStateDir,
 } from "./docker-driver-gateway-runtime-marker";
 import { resolveRegisteredRuntimeProvider } from "./runtime-provider/selection";
@@ -252,11 +254,28 @@ export function resolveOwnedHostGatewayRuntimeProviderId(options: {
   if (uid < 0 || !canonicalGatewayTargetMatches(options.gatewayName, options.gatewayPort)) {
     return null;
   }
-  const markerText = readOwnedDockerDriverGatewayRuntimeFile(
+  const markerState = readOwnedDockerDriverGatewayRuntimeFileState(
     getDockerDriverGatewayRuntimeMarkerPath(options.stateDir),
     uid,
   );
-  const marker = markerText ? parseDockerDriverGatewayRuntimeMarker(markerText) : null;
+  if (markerState.status === "missing") {
+    const managedDriver = resolveOwnedManagedServiceGatewayRuntimeProviderId({
+      gatewayName: options.gatewayName,
+      gatewayPort: options.gatewayPort,
+      stateDir: options.stateDir,
+      platform,
+      uid,
+      ...(options.recoveryRecordedAt !== undefined
+        ? { recoveryRecordedAt: options.recoveryRecordedAt }
+        : {}),
+      ...(options.requireDefaultDockerDaemon ? { requireDefaultDockerDaemon: true } : {}),
+    });
+    if (!managedDriver) return null;
+    const provider = resolveRegisteredRuntimeProvider(managedDriver);
+    return provider?.gateway.supported === true ? provider.identity.id : null;
+  }
+  if (markerState.status !== "ok") return null;
+  const marker = parseDockerDriverGatewayRuntimeMarker(markerState.content);
   if (!marker || marker.platform !== platform || marker.arch !== architecture) return null;
   let markerPort = 0;
   try {

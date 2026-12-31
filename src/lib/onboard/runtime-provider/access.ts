@@ -33,6 +33,7 @@ export {
   completeProviderManagedStartup,
   finalizeProviderManagedStartupSharedState,
   releaseProviderManagedStartupHold,
+  stageOpenClawManagedStartupBackupQuiesce,
   refreshManagedStartupCorporateCaTrust,
   type ProviderManagedStartupTransaction,
 } from "../managed-startup/provider-root-apply";

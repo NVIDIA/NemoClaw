@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { expandPublicFixtureConsumers } from "../../../tools/e2e/public-fixture-consumer-workflow.mts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,7 +22,9 @@ describe("MCP workflow runtime compatibility", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-node-selector-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8"));
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow;
       const setup = workflow.jobs[jobName].steps.find((step: { uses?: string }) =>
         step.uses?.startsWith("actions/setup-node@"),
       );
@@ -37,7 +40,9 @@ describe("MCP workflow runtime compatibility", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<string, { steps: Array<{ id?: string; name?: string; run?: string }> }>;
       };
       const steps = workflow.jobs["mcp-bridge-dev"].steps;
@@ -63,7 +68,9 @@ describe("MCP workflow runtime compatibility", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<
           string,
           { steps: Array<{ id?: string; if?: string; name?: string; run?: string }> }
@@ -98,7 +105,9 @@ describe("MCP workflow runtime compatibility", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<string, { steps: Array<{ id?: string; name?: string; run?: string }> }>;
       };
       const steps = workflow.jobs["mcp-bridge-dev"].steps;
@@ -134,7 +143,9 @@ describe("MCP workflow runtime compatibility", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<
           string,
           {
@@ -170,7 +181,9 @@ describe("MCP workflow runtime compatibility", () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
-      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+      const workflow = expandPublicFixtureConsumers(
+        YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")),
+      ).workflow as {
         jobs: Record<
           string,
           { steps: Array<{ id?: string; if?: string; name?: string; run?: string }> }

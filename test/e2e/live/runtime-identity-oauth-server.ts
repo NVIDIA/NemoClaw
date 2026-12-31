@@ -67,6 +67,8 @@ function generateEphemeralTlsMaterial(): {
       "1",
       "-subj",
       "/CN=nemoclaw-runtime-identity-e2e",
+      "-addext",
+      "subjectAltName=IP:127.0.0.1",
       "-keyout",
       keyPath,
       "-out",
@@ -218,6 +220,7 @@ export async function startRuntimeIdentityOAuthServer(options: {
   await listenOnRandomPort(server);
   return {
     port: requireTcpPort(server),
+    originTls: { ca: tls.cert },
     tokenRequests: () => tokenRequests,
     resourceRequests: () => resourceRequests,
     secretValues: () => [options.clientId, options.clientSecret, ...accessTokens, ...refreshTokens],

@@ -89,6 +89,7 @@ export interface E2eCatalogueTarget {
   runnerKey: string;
   owningPaths: readonly string[];
   releaseRequired: boolean;
+  explicitOnly?: boolean;
   timeoutMinutes: number;
   installMode: E2eInstallMode;
   installNonInteractive: boolean;
@@ -266,6 +267,9 @@ function runtimeAgnosticTarget(
 
 const hostedInference = {
   NEMOCLAW_E2E_USE_HOSTED_INFERENCE: "1",
+  NEMOCLAW_ENDPOINT_URL: "https://openrouter.ai/api/v1",
+  NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
+  NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
 } as const;
 
 const nonInteractive = {
@@ -301,6 +305,7 @@ const PI_IMAGE_SOURCE_OWNING_PATHS = [
   "scripts/lib/entrypoint-env-wrapper.sh",
   "scripts/lib/patch-bundled-npm-ip-address.mts",
   "scripts/lib/patch-bundled-npm-undici.mts",
+  "scripts/lib/patch-bundled-npm-promzard.mts",
   "scripts/lib/patch-npm-archive-ingress.mts",
   "scripts/lib/npm-tar8-migration.mts",
   "scripts/lib/managed-tar8.mts",
@@ -518,12 +523,51 @@ export function catalogueExclusionReason(id: string): string | undefined {
     : undefined;
 }
 
+const GPU_E2E_TARGET = dockerOnlyTarget("gpu-e2e", {
+  displayName: "Inference: validates GPU Ollama plus Ollama and vLLM configuration export",
+  agentRuntime: "openclaw",
+  environmentOrInferenceEndpoint: "NVIDIA GPU runner; local Ollama and managed vLLM",
+  profile: "standard",
+  runner: "linux-amd64-gpu-rtxpro6000-latest-1",
+  timeoutMinutes: 150,
+  installMode: "authenticated",
+  restoreCli: true,
+  exposeCliBin: true,
+  owningPaths: [
+    "test/e2e/live/config-export/config-export-validation.ts",
+    "test/e2e/live/config-export/config-export-inference-local.ts",
+    "test/e2e/live/gpu-e2e-helpers.ts",
+    "test/e2e/live/gpu-e2e-ollama.ts",
+    "test/e2e/fixtures/native-local-chat.ts",
+    "test/e2e/live/hermes-cli-adapter-live.ts",
+    "src/lib/inference/ollama/proxy.ts",
+    "src/lib/inference/ollama/proxy-observation.ts",
+    "scripts/ollama-auth-proxy.mts",
+    "src/lib/adapters/config/live-export-source.ts",
+    "src/lib/config/model.ts",
+    "src/lib/config/schema.ts",
+    "src/lib/config/v1alpha1-export.ts",
+    "src/lib/domain/config/export-document.ts",
+    "src/lib/domain/config/verify-export-source.ts",
+    "src/lib/inference/local-model-profile/cleanup.ts",
+    "src/lib/inference/serving/vllm-export-runtime.ts",
+  ],
+  environment: {
+    ...nonInteractive,
+    NEMOCLAW_MODEL: "qwen3.5:9b",
+    NEMOCLAW_PROVIDER: "ollama",
+    NEMOCLAW_OLLAMA_PULL_TIMEOUT: "2400",
+    NEMOCLAW_SANDBOX_NAME: "e2e-gpu-ollama",
+    OPENSHELL_GATEWAY: "nemoclaw",
+  },
+});
+
 export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
   managedRuntimeTarget("agent-turn-latency", {
     displayName: "Performance: bounds hosted inference turns for OpenClaw and Hermes",
     agentRuntime: "openclaw + hermes",
     environmentOrInferenceEndpoint: "Ubuntu; NVIDIA hosted inference",
-    profile: "nvidia-inference",
+    profile: "nvidia-api",
     prAdvisorSelectable: true,
     owningPaths: ["scripts/patch-openclaw-device-self-approval.mts"],
     timeoutMinutes: 110,
@@ -533,16 +577,10 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     exposeCliBin: true,
     hostPreparation: "hermes-swap",
     runnerComparison: true,
-    compatibleApiKey: true,
     environment: {
-      ...hostedInference,
       ...nonInteractive,
-      NEMOCLAW_E2E_INFERENCE_MODE: "internal-nvidia",
-      NEMOCLAW_PROVIDER: "custom",
-      NEMOCLAW_ENDPOINT_URL: "https://inference-api.nvidia.com/v1",
-      NEMOCLAW_MODEL: "nvidia/nvidia/nemotron-3-ultra",
-      NEMOCLAW_COMPAT_MODEL: "nvidia/nvidia/nemotron-3-ultra",
-      NEMOCLAW_PREFERRED_API: "openai-completions",
+      NEMOCLAW_E2E_INFERENCE_MODE: "public-nvidia",
+      NEMOCLAW_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
       OPENSHELL_GATEWAY: "nemoclaw",
     },
   }),
@@ -603,9 +641,9 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       NEMOCLAW_SANDBOX_NAME: "e2e-bootstrap",
       NEMOCLAW_RECREATE_SANDBOX: "1",
       NEMOCLAW_PROVIDER: "custom",
-      NEMOCLAW_ENDPOINT_URL: "https://inference-api.nvidia.com/v1",
-      NEMOCLAW_MODEL: "nvidia/nvidia/nemotron-3-ultra",
-      NEMOCLAW_COMPAT_MODEL: "nvidia/nvidia/nemotron-3-ultra",
+      NEMOCLAW_ENDPOINT_URL: "https://openrouter.ai/api/v1",
+      NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
+      NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
       NEMOCLAW_PREFERRED_API: "openai-completions",
       SKIP_DOCKER_PULL: "1",
     },
@@ -628,6 +666,33 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       OPENSHELL_GATEWAY: "nemoclaw",
     },
   }),
+  ...(["openclaw", "hermes"] as const).map((agent) =>
+    managedRuntimeTarget(`tavily-search-export-${agent}`, {
+      targetId: "tavily-search-export",
+      displayName: `Search: Classic ${agent === "openclaw" ? "OpenClaw" : "Hermes"} Tavily exports as a v1 kind: api integration`,
+      agentRuntime: agent,
+      environmentOrInferenceEndpoint: "Ubuntu; NVIDIA hosted inference and mocked Tavily Search",
+      profile: "nvidia-inference",
+      testFile: "test/e2e/live/tavily-search-export.test.ts",
+      timeoutMinutes: 60,
+      installMode: "credential-free",
+      installNonInteractive: true,
+      restoreCli: true,
+      exposeCliBin: true,
+      hostPreparation: agent === "hermes" ? "hermes-swap" : "none",
+      shard: agent,
+      selector: `^tavily-search-export:${agent}:`,
+      owningPaths: [
+        "test/e2e/live/tavily-search-export-helpers.ts",
+        "test/e2e/fixtures/tavily-backend.ts",
+      ],
+      environment: {
+        ...hostedInference,
+        ...nonInteractive,
+        OPENSHELL_GATEWAY: "nemoclaw",
+      },
+    }),
+  ),
   managedRuntimeTarget("channels-add-remove", {
     displayName: "Messaging: adds and removes Telegram configuration",
     agentRuntime: "openclaw",
@@ -853,8 +918,11 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       targetId: "deferred-onboarding",
       displayName: `Installation: ${displayName} onboards after credentials arrive`,
       agentRuntime: agent,
-      environmentOrInferenceEndpoint: "Ubuntu; deferred NVIDIA hosted inference onboarding",
-      profile: "nvidia-api",
+      environmentOrInferenceEndpoint:
+        agent === "langchain-deepagents-code"
+          ? "Ubuntu; deferred OpenRouter hosted inference onboarding"
+          : "Ubuntu; deferred NVIDIA hosted inference onboarding",
+      profile: agent === "langchain-deepagents-code" ? "nvidia-inference" : "nvidia-api",
       prAdvisorSelectable: true,
       testFile: "test/e2e/live/deferred-onboarding.test.ts",
       timeoutMinutes: 60,
@@ -874,6 +942,7 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       environment: {
         ...nonInteractive,
         NEMOCLAW_AGENT: agent,
+        NEMOCLAW_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
         NEMOCLAW_SANDBOX_NAME: sandboxName,
       },
     }),
@@ -902,42 +971,17 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       NEMOCLAW_OLLAMA_PROXY_PORT: "11435",
     },
   }),
-  dockerOnlyTarget("gpu-e2e", {
-    displayName: "Inference: validates GPU Ollama plus Ollama and vLLM configuration export",
-    agentRuntime: "openclaw",
-    environmentOrInferenceEndpoint: "NVIDIA GPU runner; local Ollama and managed vLLM",
-    profile: "standard",
-    runner: "linux-amd64-gpu-rtxpro6000-latest-1",
-    timeoutMinutes: 150,
-    installMode: "authenticated",
-    restoreCli: true,
-    exposeCliBin: true,
-    owningPaths: [
-      "test/e2e/live/gpu-e2e-helpers.ts",
-      "test/e2e/live/gpu-e2e-ollama.ts",
-      "test/e2e/fixtures/native-local-chat.ts",
-      "test/e2e/live/hermes-cli-adapter-live.ts",
-      "src/lib/inference/ollama/proxy.ts",
-      "src/lib/inference/ollama/proxy-observation.ts",
-      "scripts/ollama-auth-proxy.mts",
-      "src/lib/adapters/config/live-export-source.ts",
-      "src/lib/config/model.ts",
-      "src/lib/config/schema.ts",
-      "src/lib/config/v1alpha1-export.ts",
-      "src/lib/domain/config/export-document.ts",
-      "src/lib/domain/config/verify-export-source.ts",
-      "src/lib/inference/local-model-profile/cleanup.ts",
-      "src/lib/inference/serving/vllm-export-runtime.ts",
-    ],
-    environment: {
-      ...nonInteractive,
-      NEMOCLAW_MODEL: "qwen3.5:9b",
-      NEMOCLAW_PROVIDER: "ollama",
-      NEMOCLAW_OLLAMA_PULL_TIMEOUT: "2400",
-      NEMOCLAW_SANDBOX_NAME: "e2e-gpu-ollama",
-      OPENSHELL_GATEWAY: "nemoclaw",
-    },
-  }),
+  GPU_E2E_TARGET,
+  {
+    ...GPU_E2E_TARGET,
+    id: "gpu-vllm-export",
+    displayName: "Inference: validates managed vLLM export and final-consumer retirement",
+    environmentOrInferenceEndpoint: "NVIDIA GPU runner; managed vLLM",
+    explicitOnly: true,
+    releaseRequired: false,
+    shard: "vllm",
+    selector: "^config-export-inference-local.+Managed.vLLM.",
+  },
   managedRuntimeTarget("full-e2e", {
     displayName: "OpenClaw: installs, onboards, and completes an agent turn",
     agentRuntime: "openclaw",
@@ -974,7 +1018,10 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     runnerKey: "hermes-discord",
     hostPreparation: "hermes-swap",
     runnerComparison: true,
-    owningPaths: ["test/e2e/fixtures/hermes-config-export-live.ts"],
+    owningPaths: [
+      "test/e2e/live/config-export/config-export-hermes.ts",
+      "test/e2e/live/config-export/config-export-validation.ts",
+    ],
     environment: {
       ...hostedInference,
       NEMOCLAW_AGENT: "hermes",
@@ -992,7 +1039,8 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     agentRuntime: "hermes",
     environmentOrInferenceEndpoint: "Ubuntu; native NVIDIA Endpoints provider",
     profile: "nvidia-api",
-    timeoutMinutes: 85,
+    // The switch test's 75 minutes, ten for each config export test, and ten for job cleanup.
+    timeoutMinutes: 105,
     installMode: "authenticated",
     installNonInteractive: true,
     restoreCli: true,
@@ -1006,6 +1054,11 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       "src/lib/inference/native-nvidia/index.ts",
       "managed-inference/provider-profiles/nemoclaw-nvidia-inference-v1.yaml",
       "test/e2e/live/public-nvidia-switch-provider.ts",
+      "test/e2e/live/config-export/config-export-inference-hosted.ts",
+      "test/e2e/live/config-export/config-export-validation.ts",
+      "src/lib/actions/config/",
+      "src/lib/adapters/config/",
+      "src/lib/domain/config/",
     ],
     environment: {
       ...nonInteractive,
@@ -1210,6 +1263,7 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     selector: "^network-policy:",
     shard: "live-probes",
     owningPaths: [
+      "test/e2e/live/config-export/config-export-sandbox-policy.ts",
       "test/e2e/live/network-policy-transient-provider.ts",
       "test/e2e/live/restricted-onboard-helpers.ts",
       "src/commands/config/",
@@ -1319,7 +1373,16 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     owningPaths: [
       ...SKILL_LIFECYCLE_OWNING_PATHS,
       "agents/openclaw/manifest.yaml",
+      "schemas/nemoclaw-config-v1.schema.json",
       "scripts/patch-openclaw-device-self-approval.mts",
+      "src/commands/config/export.ts",
+      "src/lib/actions/config/",
+      "src/lib/adapters/config/",
+      "src/lib/adapters/fs/config-export-file.ts",
+      "src/lib/config/",
+      "src/lib/domain/config/",
+      "test/e2e/fixtures/openclaw-tooling-config-export-live.ts",
+      "test/e2e/live/config-export/config-export-validation.ts",
     ],
     environment: {
       ...hostedInference,
@@ -1501,9 +1564,9 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       ...nonInteractive,
       NEMOCLAW_AGENT: "hermes",
       NEMOCLAW_PROVIDER: "custom",
-      NEMOCLAW_ENDPOINT_URL: "https://inference-api.nvidia.com/v1",
-      NEMOCLAW_MODEL: "nvidia/nvidia/nemotron-3-ultra",
-      NEMOCLAW_COMPAT_MODEL: "nvidia/nvidia/nemotron-3-ultra",
+      NEMOCLAW_ENDPOINT_URL: "https://openrouter.ai/api/v1",
+      NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
+      NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
       NEMOCLAW_PREFERRED_API: "openai-completions",
       NEMOCLAW_SANDBOX_NAME: "e2e-rebuild-hermes",
       OPENSHELL_GATEWAY: "nemoclaw",
@@ -1628,6 +1691,7 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     shard: "hermes",
     artifactLayout: "flat-shard",
     owningPaths: [
+      "test/e2e/live/config-export/config-export-validation.ts",
       ...SKILL_LIFECYCLE_OWNING_PATHS,
       "agents/hermes/manifest.yaml",
       "schemas/nemoclaw-config-v1.schema.json",
@@ -1637,7 +1701,8 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       "src/lib/adapters/fs/config-export-file.ts",
       "src/lib/config/",
       "src/lib/domain/config/",
-      "test/e2e/fixtures/hermes-config-export-live.ts",
+      "test/e2e/fixtures/hermes-tooling-config-export-live.ts",
+      "test/e2e/live/config-export/config-export-hermes.ts",
       "test/e2e/live/hermes-skill-lifecycle.ts",
     ],
     environment: {
@@ -1852,6 +1917,9 @@ export function validateE2eTargetCatalogue(
       );
     }
     displayNames.add(entry.displayName);
+    if (entry.explicitOnly !== undefined && typeof entry.explicitOnly !== "boolean") {
+      throw new Error(`E2E target ${entry.id} has an invalid explicit-only selection flag`);
+    }
     if (!TEST_FILE_PATTERN.test(entry.testFile)) {
       throw new Error(`E2E target ${entry.id} has an invalid test file`);
     }
@@ -1979,7 +2047,9 @@ export function isPrCandidateCatalogueTarget(target: E2eCatalogueTarget): boolea
 }
 
 export function isPrAdvisorSelectableCatalogueTarget(target: E2eCatalogueTarget): boolean {
-  return target.prAdvisorSelectable || isPrCandidateCatalogueTarget(target);
+  return (
+    !target.explicitOnly && (target.prAdvisorSelectable || isPrCandidateCatalogueTarget(target))
+  );
 }
 
 export function catalogueRecommendationSelectorIds(): string[] {
@@ -2004,7 +2074,7 @@ export function catalogueTargetsForChangedFiles(
       entry.owningPaths.some((owner) => pathMatches(file, owner)),
     );
     // Native hosted behavior is qualified only by explicit selection until Slice 2 lands.
-    if (entry.profile === "hosted-inference") return false;
+    if (entry.explicitOnly || entry.profile === "hosted-inference") return false;
     return shared || ownsSource || files.includes(entry.testFile);
   });
 }

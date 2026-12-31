@@ -85,7 +85,7 @@ for case in ("valid", "broken-link"):
     assert.equal(
       JSON.parse(fs.readFileSync(path.join(npmRoot, "node_modules/tar/package.json"), "utf8"))
         .version,
-      "8.1.0",
+      "8.1.6",
     );
     for (const scenario of ["valid", "broken-link"]) {
       const project = path.join(scratch, scenario);

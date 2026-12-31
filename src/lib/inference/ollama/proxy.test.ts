@@ -413,6 +413,7 @@ describe("pullOllamaModel CLI-vs-HTTP dispatch", () => {
     host: string;
     hasLocalCli: boolean;
     httpCloseCode?: number;
+    httpOutput?: string;
     isolatedDockerConfig?: string;
   }) {
     const local = require(LOCAL_DIST);
@@ -468,7 +469,7 @@ describe("pullOllamaModel CLI-vs-HTTP dispatch", () => {
         child.stderr = new PassThrough();
         process.nextTick(() => {
           const closeCode = setup.httpCloseCode ?? 0;
-          const output = closeCode === 0 ? '{"status":"success"}\n' : "";
+          const output = closeCode === 0 ? (setup.httpOutput ?? "") + '{"status":"success"}\n' : "";
           child.stdout.end(output, () => {
             setImmediate(() => child.emit("close", closeCode));
           });
@@ -551,6 +552,27 @@ describe("pullOllamaModel CLI-vs-HTTP dispatch", () => {
     expect(active.httpCommands.map((command) => command[0])).toContain("curl");
     expect(active.cliCommands.map((command) => command[0])).not.toContain("bash");
   });
+
+  it.each([
+    ["above the total", 110, 100, "pulling layer: 100%", "110%"],
+    ["below zero", -5, 100, "pulling layer: 0%", "-5%"],
+  ])(
+    "keeps HTTP pull progress within 0 to 100 percent when completed is %s",
+    async (_label, completed, total, shown, hidden) => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      active = loadProxyForDispatch({
+        host: "127.0.0.1",
+        hasLocalCli: false,
+        httpOutput: `${JSON.stringify({ status: "pulling layer", completed, total })}\n`,
+      });
+
+      await active.proxy.pullOllamaModel("qwen3.5:9b");
+
+      const lines = log.mock.calls.map(([message]) => String(message)).join("\n");
+      expect(lines).toContain(shown);
+      expect(lines).not.toContain(hidden);
+    },
+  );
 
   it("keeps the CLI pull when a local ollama binary is installed", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});

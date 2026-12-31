@@ -92,10 +92,28 @@ export function materializeOpenClawPricingPins(
       "Cannot apply OpenClaw pricing: no verified OpenRouter provider route owns the overlap.",
     );
   }
+  const normalizeTls = (value: unknown): string | undefined => {
+    if (value == null || value === "") return undefined;
+    if (typeof value === "string") return value;
+    throw new Error(
+      "Cannot apply OpenClaw pricing: the overlapping OpenRouter route has an invalid TLS setting.",
+    );
+  };
+  const tlsModes = overlapping.map(({ endpoint }) => normalizeTls(endpoint.tls));
+  const expectedTls = tlsModes[0];
+  if (tlsModes.some((mode) => mode !== expectedTls)) {
+    throw new Error(
+      "Cannot apply OpenClaw pricing: overlapping OpenRouter routes have conflicting TLS settings.",
+    );
+  }
   const pins = overlapping.map(({ endpoint }) => endpoint.allowed_ips);
   // The standard hosted OpenRouter provider has no IP pins. Preserve the
   // pre-existing hostname-scoped pricing route when every overlap is unpinned.
-  if (pins.every((value) => value == null)) return presetContent;
+  if (pins.every((value) => value == null)) {
+    if (expectedTls === undefined) return presetContent;
+    pricing.tls = expectedTls;
+    return YAML.stringify(preset);
+  }
   const validPins = (value: unknown): value is string[] =>
     Array.isArray(value) &&
     value.length > 0 &&
@@ -119,6 +137,7 @@ export function materializeOpenClawPricingPins(
     );
   }
   pricing.allowed_ips = expected;
+  if (expectedTls !== undefined) pricing.tls = expectedTls;
   return YAML.stringify(preset);
 }
 

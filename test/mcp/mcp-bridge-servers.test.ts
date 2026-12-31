@@ -13,10 +13,9 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { MCP_BRIDGE_ALLOWED_METHODS } from "../../src/lib/actions/sandbox/mcp-bridge-policy";
 import { startTestProgress } from "../e2e/fixtures/progress.ts";
 import {
-  buildCloudflaredQuickTunnelArgs,
+  createQuickTunnelDiagnostics,
   FAKE_MCP_STATUS_RESULT_TOKEN,
   HERMES_DEFERRED_TOOL_SEARCH_MISS,
-  parseTryCloudflareOrigin,
   type StartedHttpServer,
   startCompatibleMock,
   startFakeMcpHttpsServer,
@@ -91,47 +90,6 @@ afterEach(async () => {
 });
 
 describe("authenticated MCP live fixtures", () => {
-  it("builds a bounded public HTTPS quick-tunnel origin without embedding credentials", () => {
-    expect(buildCloudflaredQuickTunnelArgs(43123)).toEqual([
-      "tunnel",
-      "--no-autoupdate",
-      "--protocol",
-      "http2",
-      "--url",
-      "https://127.0.0.1:43123",
-      "--no-tls-verify",
-      "--loglevel",
-      "info",
-    ]);
-    expect(() => buildCloudflaredQuickTunnelArgs(0)).toThrow(/invalid local MCP HTTPS port/);
-    expect(() => buildCloudflaredQuickTunnelArgs(65_536)).toThrow(/invalid local MCP HTTPS port/);
-  });
-
-  it("accepts only an exact public trycloudflare origin from tunnel output", () => {
-    expect(
-      parseTryCloudflareOrigin(
-        '{"message":"https://mcp-fixture-123.trycloudflare.com registered"}',
-      ),
-    ).toBe("https://mcp-fixture-123.trycloudflare.com");
-    expect(parseTryCloudflareOrigin("http://mcp-fixture.trycloudflare.com")).toBeNull();
-    expect(
-      parseTryCloudflareOrigin("https://mcp-fixture.trycloudflare.com.attacker.invalid"),
-    ).toBeNull();
-  });
-
-  it("publishes a loopback HTTP fixture behind public HTTPS (#13904)", () => {
-    expect(buildCloudflaredQuickTunnelArgs(43123, "http")).toEqual([
-      "tunnel",
-      "--no-autoupdate",
-      "--protocol",
-      "http2",
-      "--url",
-      "http://127.0.0.1:43123",
-      "--loglevel",
-      "info",
-    ]);
-  });
-
   it("requires three consecutive public readiness probes and resets after a failure", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-cloudflared-fixture-"));
     const cloudflared = path.join(directory, "cloudflared");
@@ -147,7 +105,16 @@ describe("authenticated MCP live fixtures", () => {
         "#!/bin/sh",
         '[ -z "${MCP_TUNNEL_MUST_NOT_LEAK:-}" ] || exit 9',
         '[ -z "${OPENSHELL_OIDC_CLIENT_SECRET:-}" ] || exit 10',
-        "printf '%s\\n' 'https://fixture-cleanup-123.trycloudflare.com' >&2",
+        `if [ ! -f '${directory}/started' ]; then`,
+        `  touch '${directory}/started'`,
+        "  printf '%s' 'failed to parse quick Tunnel ID' >&2; exit 1",
+        "fi",
+        "printf '%s' 'https://incomplete.trycloudflare.com' >&2",
+        "sleep 0.1",
+        "printf '%s\\n' '.attacker.invalid' >&2",
+        "printf '%s' 'https://fixture-cleanup-123.z1.' >&2",
+        "sleep 0.1",
+        "printf '%s\\n' 'trycloudflare.com' >&2",
         "trap 'exit 0' TERM INT",
         "while :; do sleep 1; done",
         "",
@@ -168,13 +135,14 @@ describe("authenticated MCP live fixtures", () => {
         '  has("--silent") &&',
         '  has("--show-error") &&',
         '  has("--head") &&',
+        '  hasPair("--user-agent", "NemoClaw-E2E-PublicFixture/1.0") &&',
         '  has("--tlsv1.2") &&',
         '  hasPair("--proto", "=https") &&',
         '  hasPair("--connect-timeout", "5") &&',
         '  hasPair("--max-time", "5") &&',
         '  hasPair("--output", "/dev/null") &&',
-        '  hasPair("--write-out", "%{http_code}") &&',
-        '  args.at(-1) === "https://fixture-cleanup-123.trycloudflare.com/mcp";',
+        '  hasPair("--write-out", "%{http_code}%{stderr}\\nNEMOCLAW_CF_MITIGATED=%header{cf-mitigated}\\n") &&',
+        '  args.at(-1) === "https://fixture-cleanup-123.z1.trycloudflare.com/mcp";',
         "if (!validProbe) process.exit(11);",
         `const countFile = ${JSON.stringify(curlCount)};`,
         'const count = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, "utf8")) : 0;',
@@ -207,8 +175,8 @@ describe("authenticated MCP live fixtures", () => {
       });
 
       expect(tunnel).toMatchObject({
-        origin: "https://fixture-cleanup-123.trycloudflare.com",
-        url: "https://fixture-cleanup-123.trycloudflare.com/mcp",
+        origin: "https://fixture-cleanup-123.z1.trycloudflare.com",
+        url: "https://fixture-cleanup-123.z1.trycloudflare.com/mcp",
       });
       // 502, 405, 502 resets the streak; only the following three 405s admit
       // the tunnel. The count is the observable consecutive-readiness contract.
@@ -218,12 +186,20 @@ describe("authenticated MCP live fixtures", () => {
       expect(observation.lines).toEqual(
         expect.arrayContaining([
           expect.stringContaining("event: cloudflared quick tunnel attempt 1 started"),
+          expect.stringContaining(
+            "quick tunnel 1 failed: phase=url-discovery, code=1, signal=null",
+          ),
+          expect.stringContaining("quick tunnel 1: registration-id-invalid"),
+          expect.stringContaining(
+            "quick tunnel 1: cloudflared exited before readiness (code=1, signal=null)",
+          ),
+          expect.stringContaining("event: cloudflared quick tunnel attempt 2 started"),
         ]),
       );
       progress.stop();
       expect(progress.summary().phases[0]?.outputEvents).toBeGreaterThan(0);
       expect(JSON.stringify(progress.summary())).not.toContain(
-        "fixture-cleanup-123.trycloudflare.com",
+        "fixture-cleanup-123.z1.trycloudflare.com",
       );
     } finally {
       await cleanupProcess?.();
@@ -307,6 +283,25 @@ describe("authenticated MCP live fixtures", () => {
     }
   });
 
+  it.each([
+    ["failed to request quick Tunnel", "registration-request-failed"],
+    ["failed to read quick-tunnel response", "registration-response-read-failed"],
+    ["failed to unmarshal quick Tunnel", "registration-response-invalid-json"],
+    ["failed to parse quick Tunnel ID", "registration-id-invalid"],
+  ])("classifies split %s without retaining child output (#15276)", (phrase, category) => {
+    const diagnostic = createQuickTunnelDiagnostics();
+    const boundary = Math.floor(phrase.length / 2);
+    diagnostic.inspect(`https://user:password@proxy.invalid/ ${phrase.slice(0, boundary)}`);
+    diagnostic.inspect(`${phrase.slice(boundary)} token=secret-value`);
+    expect(diagnostic.categories()).toEqual([category]);
+    diagnostic.inspect("x".repeat(128 * 1024));
+    diagnostic.inspect(phrase);
+    expect(diagnostic.categories()).toEqual([category]);
+    const unknown = createQuickTunnelDiagnostics();
+    unknown.inspect("invalid UUID length: 0 password=do-not-print");
+    expect(unknown.categories()).toEqual([]);
+  });
+
   it("omits failed cloudflared child output from diagnostics", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-cloudflared-redaction-"));
     const cloudflared = path.join(directory, "cloudflared");
@@ -325,6 +320,14 @@ describe("authenticated MCP live fixtures", () => {
       cloudflared,
       [
         "#!/bin/sh",
+        `count_file='${directory}/count'`,
+        'count=$(cat "$count_file" 2>/dev/null || echo 0)',
+        'count=$((count + 1)); echo "$count" >"$count_file"',
+        'case "$count" in',
+        "1) printf '%s' 'failed to request quick Tunnel' >&2 ;;",
+        "2) printf '%s\\n' 'https://secret-endpoint.trycloudflare.com' 'failed to unmarshal quick Tunnel' >&2 ;;",
+        "3) printf '%s' 'failed to parse quick Tunnel ID' >&2 ;;",
+        "esac",
         `printf '%s' '${boundaryUrl}' >&2`,
         `dd if=/dev/zero bs=${boundaryPaddingBytes} count=1 2>/dev/null | tr '\\000' x >&2`,
         `printf '%s' '${diagnosticSuffix}' >&2`,
@@ -334,6 +337,7 @@ describe("authenticated MCP live fixtures", () => {
       { mode: 0o755 },
     );
 
+    const observation = progressProbe();
     try {
       let failure: unknown;
       try {
@@ -341,7 +345,7 @@ describe("authenticated MCP live fixtures", () => {
           cloudflaredBin: cloudflared,
           cleanup: { add: vi.fn() },
           label: "redaction fixture",
-          progress: progressProbe().progress,
+          progress: observation.progress,
           server: { port: 43123, close: async () => {} },
         });
       } catch (error) {
@@ -351,6 +355,18 @@ describe("authenticated MCP live fixtures", () => {
       expect(failure).toBeInstanceOf(Error);
       const message = failure instanceof Error ? failure.message : String(failure);
       expect(message).toContain("cloudflared child output omitted from diagnostics");
+      expect(message).toContain(
+        "attempt 1 failed (phase=url-discovery, code=1, signal=null, categories=registration-request-failed)",
+      );
+      expect(message).toContain(
+        "attempt 2 failed (phase=readiness, code=1, signal=null, categories=registration-response-invalid-json)",
+      );
+      expect(message).toContain(
+        "attempt 3 failed (phase=url-discovery, code=1, signal=null, categories=registration-id-invalid)",
+      );
+      expect(message.length).toBeLessThan(2000);
+      expect(fs.readFileSync(path.join(directory, "count"), "utf8").trim()).toBe("3");
+      expect(message).not.toContain("secret-endpoint.trycloudflare.com");
       expect(message).not.toContain("boundary-proxy.example.test:9443");
       expect(message).not.toContain("proxy.example.test:8443");
       expect(message).not.toContain("socks.example.test:1080");
@@ -363,6 +379,7 @@ describe("authenticated MCP live fixtures", () => {
       expect(message).not.toContain("tunnel-password-value");
       expect(message).not.toContain("tunnel-payload");
     } finally {
+      observation.progress.stop();
       fs.rmSync(directory, { force: true, recursive: true });
     }
   });
@@ -407,6 +424,26 @@ describe("authenticated MCP live fixtures", () => {
       expect(message).not.toContain(`${credentialPrefix}${credentialTail}`);
     } finally {
       fs.rmSync(directory, { force: true, recursive: true });
+    }
+  });
+
+  it("rejects a missing environment CA before binding the HTTPS listener", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-mcp-missing-ca-"));
+    const certificate = path.join(directory, "server.crt");
+    const key = path.join(directory, "server.key");
+    fs.writeFileSync(certificate, fixtureTls.cert);
+    fs.writeFileSync(key, fixtureTls.key);
+    vi.stubEnv("NEMOCLAW_MCP_TLS_CERT", certificate);
+    vi.stubEnv("NEMOCLAW_MCP_TLS_KEY", key);
+    vi.stubEnv("NEMOCLAW_MCP_TLS_CA_CERT", path.join(directory, "missing-ca"));
+    const listen = vi.spyOn(https.Server.prototype, "listen");
+    try {
+      await expect(startFakeMcpHttpsServer({ secret: "fixture-secret" })).rejects.toThrow();
+      expect(listen).not.toHaveBeenCalled();
+    } finally {
+      listen.mockRestore();
+      vi.unstubAllEnvs();
+      fs.rmSync(directory, { recursive: true, force: true });
     }
   });
 

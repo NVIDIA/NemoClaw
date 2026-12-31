@@ -41,6 +41,11 @@ function observedPolicy(document: string) {
   return { sandboxId: "sandbox-id", revision: "3", document };
 }
 
+/** An `api` grant plus a Brave grant with the `read-write` access of Classic's Brave provider profile. */
+function readWriteBravePolicy(name: string) {
+  return `version: 1\nnetwork_policies:\n  api:\n    name: api\n    endpoints: [{host: api.example.com, port: 443}]\n    binaries: [{path: /usr/bin/curl}]\n  ${name}:\n    name: ${name}\n    endpoints: [{host: api.search.brave.com, port: 443, protocol: rest, access: read-write, enforcement: enforce}]\n    binaries: [{path: /usr/bin/node}]\n`;
+}
+
 describe("stable config export source observation (#10938)", () => {
   beforeEach(() => {
     mocks.verifyExportSource.mockReset();
@@ -73,6 +78,7 @@ describe("stable config export source observation (#10938)", () => {
           revision: "3",
         }),
       }),
+      expect.objectContaining({ findings: [] }),
     );
   });
 
@@ -204,6 +210,46 @@ describe("stable config export source observation (#10938)", () => {
       version: 1,
     });
     expect(qualifyEffectivePolicy(observedPolicy("network_policies: [not-a-map]"))).toEqual({
+      kind: "not-representable",
+      revision: "3",
+      sandboxId: "sandbox-id",
+    });
+  });
+
+  it.each(["strict", "hard_requirement", "best_effort"])(
+    "preserves the supported Landlock compatibility spelling %s",
+    (compatibility) => {
+      const source = `${policy}landlock:\n  compatibility: ${compatibility}\n`;
+      expect(qualifiedPolicy(qualifyEffectivePolicy(observedPolicy(source)))).toMatchObject({
+        landlock: { compatibility },
+      });
+    },
+  );
+
+  it("rejects an unknown Landlock compatibility spelling", () => {
+    const source = `${policy}landlock:\n  compatibility: hard-requirement\n`;
+    expect(qualifyEffectivePolicy(observedPolicy(source))).toEqual({
+      kind: "not-representable",
+      revision: "3",
+      sandboxId: "sandbox-id",
+    });
+  });
+
+  it("keeps a provider-composed entry whose read-write access the policy schema rejects (#15388)", () => {
+    const canonical = qualifiedPolicy(
+      qualifyEffectivePolicy(
+        observedPolicy(readWriteBravePolicy("_provider_sandbox_brave_search")),
+      ),
+    );
+
+    expect(Object.keys(canonical.network_policies as object)).toEqual([
+      "_provider_sandbox_brave_search",
+      "api",
+    ]);
+  });
+
+  it("rejects read-write access outside a provider-composed entry (#15388)", () => {
+    expect(qualifyEffectivePolicy(observedPolicy(readWriteBravePolicy("brave")))).toEqual({
       kind: "not-representable",
       revision: "3",
       sandboxId: "sandbox-id",

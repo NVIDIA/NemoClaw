@@ -80,6 +80,30 @@ Then rerun the installer.
 If you manually retired the gateway, restore the previously installed OpenShell version and its gateway before you transfer the sandbox state.
 </Warning>
 
+<AgentOnly variant="openclaw">
+<Warning title="Migrate Legacy NVIDIA Endpoints Sandboxes Before Upgrading">
+The installer also stops when a registered OpenClaw sandbox uses `nvidia-prod` without a valid native NVIDIA provider attachment.
+It checks this before preparing the current CLI, starting a backup, retiring the gateway, installing OpenShell, or recreating a sandbox.
+Your existing runtime and sandboxes remain intact after this refusal.
+
+Before removing any listed sandbox, use the existing runtime to download and verify the required workspace files from every listed sandbox.
+Keep each download separate and label it with its source sandbox name.
+Record a distinct replacement name for each source sandbox.
+Follow [Transfer State Manually](../state-and-backups/transfer-state-manually).
+Destroying the sandbox removes its persistent state.
+After verifying all saved downloads, run `$$nemoclaw <sandbox-name> destroy` for each listed sandbox.
+Add `--cleanup-gateway` only when no other sandbox still needs that gateway.
+Rerun the installer.
+For each source sandbox, run `$$nemoclaw onboard --name <new-sandbox-name>` with its recorded replacement name and select NVIDIA Endpoints.
+For each replacement, verify that `$$nemoclaw <new-sandbox-name> status` reports healthy inference and a short agent prompt returns a reply.
+Upload only reviewed workspace files from the corresponding source download, then verify them in that replacement sandbox.
+Keep each saved download until its replacement passes verification.
+
+If you already replaced OpenShell or retired the gateway and downloads fail, preserve the old sandbox and any pre-upgrade `native-home.tar` backup.
+Check `~/.nemoclaw/rebuild-backups/<sandbox-name>/` before removing the sandbox.
+</Warning>
+</AgentOnly>
+
 NemoClaw collects operation telemetry to help improve the project.
 Ordinary installer and supported CLI operations attempt to send telemetry about completed operations to NVIDIA's fixed Production receiver by default.
 To disable NemoClaw telemetry, run `export NEMOCLAW_DISABLE_TELEMETRY=1` in each shell before installation or CLI use.

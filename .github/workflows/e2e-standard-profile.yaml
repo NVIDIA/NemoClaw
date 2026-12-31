@@ -412,10 +412,6 @@ jobs:
           printf 'Hermes E2E swap ready: %s bytes active\n' "${active_swap_bytes}"
           /usr/bin/sudo -n /usr/sbin/swapon --show
 
-      - name: Set up the pinned v1 protoc
-        if: ${{ inputs.catalogue_id == 'security-posture-hermes' }}
-        uses: NVIDIA/NemoClaw/.github/actions/setup-v1-protoc@860c09d3c810ef926d49f0dd4e33ad2fab426f62
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.candidate_repository }}
@@ -449,7 +445,7 @@ jobs:
           install-dependencies: "false"
 
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@c19dacab715dceb184027a0d0b5b09c390a6d149
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
 
       - name: Restore exact-commit CLI artifact
         if: ${{ inputs.restore_cli }}
@@ -533,7 +529,7 @@ jobs:
 
       - name: Prepare GPU launch-readiness runtime directory
         id: gpu_runtime_directory
-        if: ${{ inputs.catalogue_id == 'gpu-e2e' && inputs.runtime_provider == 'docker' }}
+        if: ${{ contains(fromJSON('["gpu-e2e","gpu-vllm-export"]'), inputs.catalogue_id) && inputs.runtime_provider == 'docker' }}
         shell: /bin/bash --noprofile --norc -e -o pipefail {0}
         run: |
           set -euo pipefail
@@ -680,7 +676,7 @@ jobs:
           enabled: "true"
 
       - name: Restore GPU launch-readiness runtime directory
-        if: ${{ always() && inputs.catalogue_id == 'gpu-e2e' && inputs.runtime_provider == 'docker' && steps.gpu_runtime_directory.outputs.started == 'true' }}
+        if: ${{ always() && contains(fromJSON('["gpu-e2e","gpu-vllm-export"]'), inputs.catalogue_id) && inputs.runtime_provider == 'docker' && steps.gpu_runtime_directory.outputs.started == 'true' }}
         shell: /bin/bash --noprofile --norc -e -o pipefail {0}
         run: |
           set -euo pipefail

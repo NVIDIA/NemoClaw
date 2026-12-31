@@ -11,7 +11,7 @@ import type { HostCliClient, SandboxClient } from "../fixtures/clients/index.ts"
 import { sandboxAccessEnv, validateSandboxName } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
 import { applyFixtureProviderPolicyEndpoint } from "../fixtures/gateway-providers.ts";
-import { verifyHermesConfigExportLive } from "../fixtures/hermes-config-export-live.ts";
+import { assertHermesConfigExport } from "./config-export/config-export-hermes.ts";
 import { REPO_ROOT } from "../fixtures/paths.ts";
 import { buildProcessTokenProbe } from "../fixtures/process-token-probe.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
@@ -401,7 +401,7 @@ test(
         "prepare clean Hermes Discord runner",
         "install Hermes Discord sandbox",
         "validate Hermes health",
-        "verify config export refuses persisted Discord messaging",
+        "verify config export publishes Discord messaging",
         "exercise native Discord gateway rewrite",
         "verify Discord token isolation and REST boundary",
         "finalize Hermes Discord resources",
@@ -497,8 +497,8 @@ test(
       health ? resultText(health) : "missing health result",
     ).toBe(true);
 
-    progress.phase("verify config export refuses persisted Discord messaging");
-    const configExport = await verifyHermesConfigExportLive({
+    progress.phase("verify config export publishes Discord messaging");
+    await assertHermesConfigExport({
       artifacts,
       cleanup,
       enabled: true,
@@ -506,8 +506,8 @@ test(
       host,
       redactionValues,
       sandboxName: SANDBOX_NAME,
+      publishedChannels: ["discord"],
     });
-    expect(configExport.passed).toBe(true);
 
     progress.phase("exercise native Discord gateway rewrite");
     const fakeGateway = await startHermesFakeDiscordGateway(
@@ -723,7 +723,7 @@ done`,
         installHermesDiscord: true,
         providerRegistered: true,
         hermesHealthy: true,
-        configExportRefusesPersistedMessaging: true,
+        configExportPublishesMessaging: true,
         nodeDiscordGatewayDenied: true,
         nativePythonDiscordGatewayRewrite: true,
         rawTokenAbsentFromConfigEnvProcessAndFilesystem: true,

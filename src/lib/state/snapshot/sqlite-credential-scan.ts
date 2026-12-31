@@ -10,6 +10,11 @@ import {
   redactCredentialText,
   type CredentialFindingRule,
 } from "../../security/credential-filter.js";
+import type {
+  NativeCredentialFinding,
+  NativeScanDiagnostic,
+  SqliteInspectionFailure,
+} from "./native-scan-diagnostic.js";
 
 function isWithinRoot(candidatePath: string, rootPath: string): boolean {
   const relative = path.relative(rootPath, candidatePath);
@@ -30,13 +35,11 @@ export function normalizeDcodeSessionDiagnostic(text: string): string {
   return text.replace(/\0unexpected token: '%\.\*s'(?=\0)/gu, "\0unexpected syntax: '%.*s'");
 }
 
-type InspectionFailure = "integrity-check" | "table-name" | "sqlite-query" | "file-access";
+type InspectionFailure = SqliteInspectionFailure;
+export type { NativeScanDiagnostic };
 type DatabaseKind = "dcode" | "openclaw";
 
-export interface SqliteCredentialFinding {
-  rule: CredentialFindingRule;
-  threadId?: string;
-}
+export type SqliteCredentialFinding = NativeCredentialFinding;
 
 // Only native session tables can attribute a finding to a conversation.
 const DCODE_THREAD_TABLES = new Set([
@@ -188,14 +191,6 @@ export function inspectExtractedOpenClawDatabase(
 ): boolean | null {
   return inspectExtractedDatabase(scanRoot, entry, reportFailure, "openclaw", () => {});
 }
-
-export type NativeScanDiagnostic =
-  | { kind: "credential-content"; finding?: SqliteCredentialFinding }
-  | {
-      kind: "sqlite-inspection";
-      reason: "integrity-check" | "table-name" | "sqlite-query" | "file-access";
-    }
-  | { kind: "extraction" | "archive-inspection" | "deadline-expiry" };
 
 export function formatDcodeScanDiagnostic(entry: string, diagnostic: NativeScanDiagnostic): string {
   const location = JSON.stringify(redactCredentialText(entry).slice(0, 240));

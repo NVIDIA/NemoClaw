@@ -96,6 +96,27 @@ export function reviewedOpenShellMcpRuntime(version: string) {
       gateway = "865e8c5ae15a599ca001d023efc137527ff8e102b0cccb90a85184a1c6e33978";
       standaloneSandbox = "6c3afd40f40922c9c84be19460779c951b61c6c542aaa95e4c2c8a4b0e7f48c4";
       break;
+    case "0.1.13":
+      sourceSha = "18fae6bd0f145b6dcff94069478f2f5163e4f3de";
+      supervisorDigest = "ada21677d2a9c8eb5b7ae10bc626f354cd83e1c96cef7d314c407b4975353433";
+      cli = "8df83f1bd01a8a18b2fe02503d2edd29fc573a6a2c843178b435a2e62361c401";
+      gateway = "b17c9b19447af99aa0b0158160d6ca1eb02842c87d32995e6f9e78233452f1a3";
+      standaloneSandbox = "cfed25ebeb6162ac770a467fbb996d567a41ba520b635e9eae6c6b43a338a1c5";
+      break;
+    case "0.1.14":
+      sourceSha = "7cccb5afd881b06427c0aa0f053f8e429befd348";
+      supervisorDigest = "bb353738f0204e8ca591e5835f572d639ac842e12b3ef89fe192e882c824490c";
+      cli = "e8f0b6ad0b4fce6d484ef7b9e9e731d41c2618168ea4a24f9599eea6a32f9d73";
+      gateway = "4e20582d4fb0aa707f82ff383129adbe1bff52a04a58ad5803cf0930e5f2496e";
+      standaloneSandbox = "a44a2b63388450e544ac3e9bb261fb4d4aec3250e6570d789a4fb5724dd10516";
+      break;
+    case "0.1.12":
+      sourceSha = "2b9b535669d7348d109ca3193a8114eb30d53435";
+      supervisorDigest = "3750e2cb0dfda4b7985cec1e3975520174483b42561517a6971d838c1f47916f";
+      cli = "1aa2587337def92d9616a82ca385432aa477e79e410efca74abbb615686f5d98";
+      gateway = "e561f3a283db7567312581c1daf5a34736b5f6176c1be98b476a001b5a31fae7";
+      standaloneSandbox = "4f32694142b07b8e99fbe7825acb1690da14a1d388d5e945ea89259bfcfff47f";
+      break;
     case "0.1.11":
       sourceSha = "2b03ec2d43c574ebe8df85426ddb7ceb98fc50c2";
       supervisorDigest = "32be028b0d174e7e2144d3c373ff7b377110f2ed6456c51a2fbd0d66f5365820";

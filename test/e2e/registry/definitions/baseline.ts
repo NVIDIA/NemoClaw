@@ -29,7 +29,7 @@ const TARGETS: readonly TargetDefinition[] = [
     executionCoverage: {
       agentRuntime: "langchain-deepagents-code",
       observableOutcome: "Repository install onboarding and hosted inference succeed",
-      environmentOrInferenceEndpoint: "Ubuntu managed-runtime host; NVIDIA hosted inference",
+      environmentOrInferenceEndpoint: "Ubuntu managed-runtime host; configured hosted inference",
       unresolvedReason: "",
     },
     manifestPath: "test/e2e/manifests/langchain-deepagents-code-nvidia.yaml",

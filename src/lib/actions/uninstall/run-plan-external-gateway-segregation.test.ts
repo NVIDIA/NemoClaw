@@ -108,7 +108,8 @@ describe("externally supervised gateway-port segregation (#3053)", () => {
         const calls: Array<{ args: string[]; command: string }> = [];
         const dockerCalls: string[][] = [];
         const kill = vi.fn(() => true);
-        const externalPid = 4242;
+        // Keep the fixture outside Linux's PID range so a real /proc entry cannot override ps.
+        const externalPid = 9_999_672;
         const externalStateDir = path.dirname(gatewayStatePath);
 
         const result = await runUninstallPlan(

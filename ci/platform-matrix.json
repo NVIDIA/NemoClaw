@@ -218,7 +218,7 @@
     {
       "name": "State persistence and rebuild transfer",
       "status": "tested",
-      "notes": "OpenShell preserves the native agent home during routine lifecycle operations. Before destructive replacement, NemoClaw archives and integrity-checks the complete native home/workspace, then restores it into the replacement sandbox."
+      "notes": "OpenShell preserves the native agent home during routine lifecycle operations. Before destructive replacement, NemoClaw archives and integrity-checks the native home/workspace (excluding the replacement-owned and generation-local paths in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots), including Hermes' top-level `.cache` while keeping `workspace/.cache`), then restores it into the replacement sandbox."
     },
     {
       "name": "Agent skills",
@@ -243,7 +243,7 @@
     {
       "name": "State migration",
       "status": "tested",
-      "notes": "The complete native agent home/workspace migrates across rebuilds. OpenShell-owned credentials remain outside that tree and are not copied into it."
+      "notes": "The native agent home/workspace migrates across rebuilds apart from the replacement-owned and generation-local exclusions in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots) (including Hermes' top-level `.cache` while keeping `workspace/.cache`). OpenShell-owned credentials remain outside that tree and are not copied into it."
     },
     {
       "name": "Blueprint versioning",

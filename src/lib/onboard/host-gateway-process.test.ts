@@ -18,6 +18,7 @@ import {
   stopHostGatewayProcesses,
 } from "./host-gateway-process";
 import { writeDockerDriverGatewayRuntimeMarkerForStateDir } from "./docker-driver-gateway-runtime-marker";
+import * as managedServiceRuntimeOwnership from "./gateway/managed-service-runtime-ownership";
 
 const PGREP_KEY = `pgrep -f ${HOST_GATEWAY_PGREP_PATTERN}`;
 
@@ -102,6 +103,57 @@ describe("host gateway cleanup boundaries", () => {
         }),
       ).toBe("podman");
     } finally {
+      fs.rmSync(stateDir, { force: true, recursive: true });
+    }
+  });
+
+  it("uses managed-service runtime ownership only when runtime.json is absent (#14323)", () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-provider-marker-"));
+    const managedSpy = vi
+      .spyOn(managedServiceRuntimeOwnership, "resolveOwnedManagedServiceGatewayRuntimeProviderId")
+      .mockReturnValue("docker");
+    try {
+      expect(
+        resolveOwnedHostGatewayRuntimeProviderId({
+          gatewayName: "nemoclaw",
+          gatewayPort: 8080,
+          platform: "linux",
+          stateDir,
+          requireDefaultDockerDaemon: true,
+        }),
+      ).toBe("docker");
+      expect(managedSpy).toHaveBeenCalledOnce();
+
+      // Corrupt or symlinked runtime.json must fail closed instead of falling back.
+      managedSpy.mockClear();
+      fs.writeFileSync(path.join(stateDir, "runtime.json"), "{invalid", { mode: 0o600 });
+      expect(
+        resolveOwnedHostGatewayRuntimeProviderId({
+          gatewayName: "nemoclaw",
+          gatewayPort: 8080,
+          platform: "linux",
+          stateDir,
+          requireDefaultDockerDaemon: true,
+        }),
+      ).toBeNull();
+      expect(managedSpy).not.toHaveBeenCalled();
+
+      fs.rmSync(path.join(stateDir, "runtime.json"));
+      const target = path.join(stateDir, "elsewhere.json");
+      fs.writeFileSync(target, "{}\n", { mode: 0o600 });
+      fs.symlinkSync(target, path.join(stateDir, "runtime.json"));
+      expect(
+        resolveOwnedHostGatewayRuntimeProviderId({
+          gatewayName: "nemoclaw",
+          gatewayPort: 8080,
+          platform: "linux",
+          stateDir,
+          requireDefaultDockerDaemon: true,
+        }),
+      ).toBeNull();
+      expect(managedSpy).not.toHaveBeenCalled();
+    } finally {
+      managedSpy.mockRestore();
       fs.rmSync(stateDir, { force: true, recursive: true });
     }
   });

@@ -39,7 +39,7 @@ import { buildSelectedOpenShellSubprocessEnv } from "../adapters/openshell/comma
 import { resolveOpenshell } from "../adapters/openshell/resolve.js";
 import type { OpenShellRuntimeSelection } from "../adapters/openshell/runtime-selection.js";
 import { OPENSHELL_PROBE_TIMEOUT_MS } from "../adapters/openshell/timeouts.js";
-import type { AgentMcpAdapter } from "../agent/defs.js";
+import type { AgentHealthProbe, AgentMcpAdapter } from "../agent/defs.js";
 import { loadAgent } from "../agent/defs.js";
 import { isObjectRecord } from "../core/json-types.js";
 import { GATEWAY_PORT } from "../core/ports.js";
@@ -60,7 +60,8 @@ import {
   npmConfigContainsCredentialDirective,
   sanitizeEnvFileContent,
   stripCredentials,
-  textContainsCredential,
+  credentialFindingRule,
+  type CredentialFindingRule,
   textContainsHighConfidenceCredential,
   valueLooksLikeSecret,
 } from "../security/credential-filter.js";
@@ -79,11 +80,11 @@ import { isSshTransportFailure } from "./ssh-transport.js";
 import {
   DCODE_QUICKJS_DIAGNOSTIC,
   formatDcodeScanDiagnostic,
-  type NativeScanDiagnostic,
   inspectExtractedDcodeSessionsDatabase,
   inspectExtractedOpenClawDatabase,
   normalizeDcodeSessionDiagnostic,
 } from "./snapshot/sqlite-credential-scan.js";
+import type { NativeScanDiagnostic } from "./snapshot/native-scan-diagnostic.js";
 import { withoutOpenClawSqliteMachineAuthority } from "./snapshot/openclaw-sqlite-sanitizer.js";
 import { nemoclawStateRoot } from "./state-root.js";
 import {
@@ -118,7 +119,9 @@ const NATIVE_STATE_CREDENTIAL_SCAN_MAX_BYTES = 16 * 1024 * 1024;
 // obsolete bundled-plugin dependency cache from its own backups.
 // Hermes' PID and lock files identify processes in one sandbox generation;
 // restoring them over the replacement gateway makes a healthy process appear
-// stale to authenticated lifecycle commands.
+// stale to authenticated lifecycle commands. Hermes' top-level .cache
+// directory holds disposable tool caches (such as uv downloads created during
+// live lazy-dependency checks) that are replacement-owned.
 const NATIVE_STATE_CAPTURE_TAR_EXCLUDES = [
   "--exclude='./.nemoclaw/config.json'",
   "--exclude='./.nemoclaw/blueprints'",
@@ -142,9 +145,15 @@ const OPENCLAW_PLUGIN_RUNTIME_DEPS_TAR_EXCLUDES = [
   "--exclude='./.openclaw/plugin-runtime-deps'",
   "--exclude='./.openclaw-data/plugin-runtime-deps'",
 ].join(" ");
+const HERMES_CACHE_TAR_EXCLUDES = ["--exclude='./.cache'"].join(" ");
+const AGENT_SPECIFIC_CAPTURE_TAR_EXCLUDES: Record<string, string> = {
+  openclaw: OPENCLAW_PLUGIN_RUNTIME_DEPS_TAR_EXCLUDES,
+  hermes: HERMES_CACHE_TAR_EXCLUDES,
+};
 function nativeStateCaptureTarExcludes(agentName: string): string {
-  return agentName === "openclaw"
-    ? `${NATIVE_STATE_CAPTURE_TAR_EXCLUDES} ${OPENCLAW_PLUGIN_RUNTIME_DEPS_TAR_EXCLUDES}`
+  const extra = AGENT_SPECIFIC_CAPTURE_TAR_EXCLUDES[agentName];
+  return extra
+    ? `${NATIVE_STATE_CAPTURE_TAR_EXCLUDES} ${extra}`
     : NATIVE_STATE_CAPTURE_TAR_EXCLUDES;
 }
 const PRUNE_STAGED_CACHE_SHELL_FN = [
@@ -193,15 +202,28 @@ for (const suffix of ["-journal", "-shm", "-wal"]) {
     if (!error || error.code !== "ENOENT") throw error;
   }
 }
-const database = new DatabaseSync(cursor, {
-  allowExtension: false,
-  readOnly: true,
-  timeout: 2_000,
-});
 try {
-  database.prepare("VACUUM INTO ?").run(output);
-} finally {
-  database.close();
+  const database = new DatabaseSync(cursor, {
+    allowExtension: false,
+    readOnly: true,
+    timeout: 2_000,
+  });
+  try {
+    database.prepare("VACUUM INTO ?").run(output);
+  } finally {
+    database.close();
+  }
+} catch (error) {
+  // A frozen writer cannot release its lock until the live capture resumes it.
+  // Classify SQLite's numeric BUSY/LOCKED families, never diagnostic text.
+  const code = error?.code === "ERR_SQLITE_ERROR" && Number.isInteger(error.errcode)
+    ? error.errcode & 0xff
+    : null;
+  if (code === 5 || code === 6) {
+    console.error("OpenClaw database is busy or locked during native capture");
+    process.exit(23);
+  }
+  throw error;
 }
 fs.chmodSync(output, sourceStat.mode & 0o777);
 fs.utimesSync(output, sourceStat.atime, sourceStat.mtime);
@@ -346,10 +368,11 @@ export interface BackupResult {
   // a partial tar read error.
   unreachable?: boolean;
   // Set when a live SSH native-state capture fails because the sandbox's
-  // same-UID process set kept changing while it was quiesced (the capture
-  // script exits 21). A freshly started sandbox is still booting when its SSH
-  // transport first answers, so retrying after the boot settles can succeed
-  // (#12867). Absent on stopped-state sources and on audit rejections.
+  // same-UID process set kept changing while it was quiesced (exit 21), or a
+  // frozen SQLite writer prevented a consistent database copy (exit 23).
+  // A freshly started sandbox may still be booting when SSH first answers;
+  // resuming it between bounded attempts lets either condition settle.
+  // Absent on stopped-state sources and on audit rejections.
   nativeChurn?: boolean;
 }
 
@@ -361,12 +384,29 @@ export interface RestoreResult {
   failedFiles: string[];
   /** A safe, user-actionable explanation for a restore precondition failure. */
   error?: string;
+  /** Internal, nonserialized authority for the current offline-restored Hermes startup. */
+  verifyHermesRestoredStartup?: () => Promise<void>;
 }
 
 export interface SnapshotRestoreAuthority {
   readonly schemaVersion: 1;
   readonly backupPath: string;
   readonly contentSha256: string;
+}
+
+export interface HermesSnapshotIntegrityInputs {
+  readonly config: Buffer;
+  readonly configSha256: string;
+  readonly envSha256: string;
+}
+
+export interface HermesSnapshotIntegrityAuthority {
+  begin(archiveSha256: string, selectedEnv?: NodeJS.ProcessEnv): Promise<void>;
+  assertCurrent(): Promise<void>;
+  wrapRestoreCommand(command: string): readonly string[];
+  publish(inputs: HermesSnapshotIntegrityInputs): Promise<void>;
+  release(): Promise<void>;
+  assertReleased(): Promise<void>;
 }
 
 export interface SnapshotRestoreOptions {
@@ -378,6 +418,10 @@ export interface SnapshotRestoreOptions {
   readonly authority?: SnapshotRestoreAuthority;
   /** Internal provider fence invoked at the same last-safe mutation edge. */
   readonly validateBeforeMutation?: () => void | Promise<void>;
+  /** Runtime authority supplied by the orchestration owner, including before registration. */
+  readonly prepareHermesIntegrity?: (
+    healthProbe: AgentHealthProbe | null | undefined,
+  ) => Promise<HermesSnapshotIntegrityAuthority>;
 }
 
 export interface RecreatedSandboxRestoreOptions extends SnapshotRestoreOptions {
@@ -389,7 +433,7 @@ export interface RecreatedSandboxRestoreOptions extends SnapshotRestoreOptions {
   keepReplacementDeepAgentsConfig?: true;
 }
 
-interface InternalRestoreOptions {
+interface InternalRestoreOptions extends SnapshotRestoreOptions {
   targetAgentType: string;
   runtimeSelection?: OpenShellRuntimeSelection;
   keepReplacementDeepAgentsConfig?: true;
@@ -1158,30 +1202,46 @@ function structuredContentIsCredentialFree(entry: string, raw: string): boolean 
   return isDeepStrictEqual(stripNativeStructuredCredentials(value, normalized), value);
 }
 
-function dependencyPackageManifestIsCredentialFree(raw: string): boolean {
+function dependencyPackageManifestDiagnostic(raw: string): NativeScanDiagnostic | null {
   let value: unknown;
   try {
     value = JSON.parse(raw);
   } catch {
-    return false;
+    return { kind: "archive-inspection" };
   }
-  if (!isConfigValue(value)) return false;
-  const inspect = (candidate: unknown, parentField?: string): boolean => {
+  if (!isConfigValue(value)) return { kind: "archive-inspection" };
+  const inspect = (candidate: unknown, parentField?: string): CredentialFindingRule | null => {
     if (typeof candidate === "string") {
-      return (
-        !dependencyStringContainsCredential(candidate) &&
-        (!parentField ||
-          !isDependencyCredentialField(parentField) ||
-          !valueLooksLikeSecret(candidate))
-      );
+      const directRule = dependencyStringCredentialRule(candidate);
+      if (directRule) return directRule;
+      if (
+        parentField &&
+        isDependencyCredentialField(parentField) &&
+        valueLooksLikeSecret(candidate)
+      ) {
+        return (
+          credentialFindingRule(candidate, { opaqueAssignments: false }) ?? "credential-assignment"
+        );
+      }
+      return null;
     }
-    if (Array.isArray(candidate)) return candidate.every((child) => inspect(child));
+    if (Array.isArray(candidate)) {
+      for (const child of candidate) {
+        const rule = inspect(child);
+        if (rule) return rule;
+      }
+      return null;
+    }
     if (candidate && typeof candidate === "object") {
-      return Object.entries(candidate).every(([key, child]) => inspect(child, key));
+      for (const [key, child] of Object.entries(candidate)) {
+        const rule = inspect(child, key);
+        if (rule) return rule;
+      }
     }
-    return true;
+    return null;
   };
-  return inspect(value);
+  const rule = inspect(value);
+  return rule ? { kind: "credential-content", finding: { rule } } : null;
 }
 
 type ExtractedNativeCredentialCandidate =
@@ -1231,33 +1291,68 @@ function isDependencyCredentialField(key: string): boolean {
   return normalized.toLowerCase() === "auth" || isCredentialField(normalized);
 }
 
-function dependencyStringContainsCredential(value: string): boolean {
+function dependencyStringCredentialRule(value: string): CredentialFindingRule | null {
   const candidates = value.match(/https?:\/\/[^\s"'<>]+/gu) ?? [];
   let nonUrlContent = value;
   for (const candidate of candidates) {
     try {
       const url = new URL(candidate);
-      if (
-        url.password ||
-        (url.username && textContainsHighConfidenceCredential(decodeURIComponent(url.username)))
-      )
-        return true;
+      const decodeUrlPart = (part: string): string | null => {
+        try {
+          return decodeURIComponent(part);
+        } catch {
+          return null;
+        }
+      };
+      if (url.password) {
+        // Fall back to the raw password so malformed percent-encoding cannot downgrade a fingerprint.
+        const decodedPassword = decodeUrlPart(url.password) ?? url.password;
+        return textContainsHighConfidenceCredential(decodedPassword)
+          ? "credential-fingerprint"
+          : "credential-assignment";
+      }
+      if (url.username) {
+        const decodedUsername = decodeUrlPart(url.username);
+        if (decodedUsername === null) {
+          // Preserve whole-URL fingerprint scanning when username percent-decoding fails.
+          if (textContainsHighConfidenceCredential(candidate)) {
+            return "credential-fingerprint";
+          }
+        } else if (textContainsHighConfidenceCredential(decodedUsername)) {
+          return "credential-fingerprint";
+        }
+      }
       for (const [key, queryValue] of url.searchParams) {
-        if (queryValue && isDependencyCredentialField(key)) return true;
+        if (queryValue && isDependencyCredentialField(key)) {
+          return textContainsHighConfidenceCredential(queryValue)
+            ? "credential-fingerprint"
+            : "credential-assignment";
+        }
       }
       nonUrlContent = nonUrlContent.replace(candidate, "");
     } catch {
-      // Package managers own malformed dependency URL validation. The bounded
-      // detector below still rejects high-confidence credential material.
+      if (textContainsHighConfidenceCredential(candidate)) return "credential-fingerprint";
+      if (/^[a-z][a-z0-9+.-]*:\/\/[^/\s?#]*:[^@/\s?#]+@/iu.test(candidate)) {
+        return "credential-assignment";
+      }
     }
   }
-  return textContainsHighConfidenceCredential(nonUrlContent);
+  return textContainsHighConfidenceCredential(nonUrlContent) ? "credential-fingerprint" : null;
 }
 
-function dependencyValueContainsCredential(value: unknown, parentField?: string): boolean {
-  if (typeof value === "string") return dependencyStringContainsCredential(value);
-  if (Array.isArray(value)) return value.some((entry) => dependencyValueContainsCredential(entry));
-  if (value === null || typeof value !== "object") return false;
+function dependencyValueCredentialRule(
+  value: unknown,
+  parentField?: string,
+): CredentialFindingRule | null {
+  if (typeof value === "string") return dependencyStringCredentialRule(value);
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const rule = dependencyValueCredentialRule(entry);
+      if (rule) return rule;
+    }
+    return null;
+  }
+  if (value === null || typeof value !== "object") return null;
 
   const keysAreDependencyNames =
     parentField !== undefined && DEPENDENCY_NAME_MAP_FIELDS.has(parentField);
@@ -1269,45 +1364,57 @@ function dependencyValueContainsCredential(value: unknown, parentField?: string)
       child !== undefined &&
       child !== ""
     ) {
-      return true;
+      return typeof child === "string"
+        ? (credentialFindingRule(child, { opaqueAssignments: false }) ?? "credential-assignment")
+        : "credential-assignment";
     }
-    if (dependencyValueContainsCredential(child, key)) return true;
+    const nested = dependencyValueCredentialRule(child, key);
+    if (nested) return nested;
   }
-  return false;
+  return null;
 }
 
-function yarnV1LockfileContainsCredentialOrIsMalformed(raw: string): boolean {
-  if (raw.includes("\uFFFD") || !/^# yarn lockfile v1\r?$/mu.test(raw)) return true;
+function yarnV1LockfileDiagnostic(raw: string): NativeScanDiagnostic | null {
+  if (raw.includes("\uFFFD") || !/^# yarn lockfile v1\r?$/mu.test(raw)) {
+    return { kind: "archive-inspection" };
+  }
   let selectorSeen = false;
   for (const line of raw.split(/\r?\n/u)) {
     if (!line.trim() || line.startsWith("#")) continue;
     if (!/^\s/u.test(line)) {
-      if (!line.endsWith(":")) return true;
+      if (!line.endsWith(":")) return { kind: "archive-inspection" };
       selectorSeen = true;
       continue;
     }
-    if (!selectorSeen || /\t/u.test(line)) return true;
+    if (!selectorSeen || /\t/u.test(line)) return { kind: "archive-inspection" };
     const property = /^ {2}([A-Za-z_][A-Za-z0-9_-]*)(?::|\s+)(.*)$/u.exec(line);
     if (property) {
-      if (isDependencyCredentialField(property[1]!) && property[2]!.trim()) return true;
+      if (isDependencyCredentialField(property[1]!) && property[2]!.trim()) {
+        const rule =
+          credentialFindingRule(property[2]!, { opaqueAssignments: false }) ??
+          "credential-assignment";
+        return { kind: "credential-content", finding: { rule } };
+      }
       continue;
     }
     if (/^ {4,}(?:"[^"]+"|'[^']+'|\S+)\s+(?:"[^"]*"|'[^']*'|\S+)$/u.test(line)) continue;
-    return true;
+    return { kind: "archive-inspection" };
   }
-  return !selectorSeen;
+  return selectorSeen ? null : { kind: "archive-inspection" };
 }
 
-function dependencyLockfileContainsCredential(name: string, raw: string): boolean {
-  if (dependencyStringContainsCredential(raw)) return true;
+function dependencyLockfileDiagnostic(name: string, raw: string): NativeScanDiagnostic | null {
+  const rawRule = dependencyStringCredentialRule(raw);
+  if (rawRule) return { kind: "credential-content", finding: { rule: rawRule } };
   try {
     const parsed: unknown = name.endsWith(".json") ? JSON.parse(raw) : parseYaml(raw);
-    return dependencyValueContainsCredential(parsed);
+    const rule = dependencyValueCredentialRule(parsed);
+    return rule ? { kind: "credential-content", finding: { rule } } : null;
   } catch {
-    if (name === "yarn.lock") return yarnV1LockfileContainsCredentialOrIsMalformed(raw);
+    if (name === "yarn.lock") return yarnV1LockfileDiagnostic(raw);
     // A recognized lockfile must be structurally inspectable before its opaque
     // contents can cross the host-side persistence boundary.
-    return true;
+    return { kind: "archive-inspection" };
   }
 }
 
@@ -1771,7 +1878,7 @@ function scanNativeTarFilePayload(
   dependencyBinary: boolean,
   dcodeSidecar: boolean,
   deadlineMs: number | undefined,
-): boolean | null | "deadline" {
+): CredentialFindingRule | false | null | "deadline" {
   const chunk = Buffer.allocUnsafe(NATIVE_CREDENTIAL_SCAN_CHUNK_BYTES);
   let remaining = size;
   let offset = position;
@@ -1795,7 +1902,7 @@ function scanNativeTarFilePayload(
         raw = raw.slice(0, diagnosticStart);
       }
     }
-    if (npmConfig && npmConfigContainsCredentialDirective(raw)) return true;
+    if (npmConfig && npmConfigContainsCredentialDirective(raw)) return "credential-assignment";
     // Provider profiles describe whether injected material is secret with a
     // boolean schema field. Mask only that declaration; an opaque string in
     // the same field (or any other credential assignment) still fails closed.
@@ -1813,14 +1920,13 @@ function scanNativeTarFilePayload(
               .replaceAll(HERMES_OPENROUTER_TEMPLATE, "unused")
               .replaceAll(NVIDIA_INFERENCE_PLACEHOLDER, "unused")
           : raw;
-    if (
-      textContainsCredential(credentialScanInput, {
-        ...credentialOptions,
-        privateKeyHeader,
-        scannedPrefixLength: overlap.length,
-      })
-    ) {
-      return true;
+    const matchedRule = credentialFindingRule(credentialScanInput, {
+      ...credentialOptions,
+      privateKeyHeader,
+      scannedPrefixLength: overlap.length,
+    });
+    if (matchedRule) {
+      return matchedRule;
     }
     overlap = nextOverlap;
     offset += count;
@@ -2218,6 +2324,22 @@ function extractSelectedNativeArchiveMembers(
   return retried;
 }
 
+function formatNativeArchiveRefusal(entry: string, diagnostic: NativeScanDiagnostic): string {
+  const base = `Rebuild was aborted because the native state archive contains credential-bearing or uninspectable content at '${entry}'.`;
+  if (diagnostic.kind === "credential-content") {
+    const rule = diagnostic.finding?.rule ?? "credential-content";
+    if (isNativeDependencyTreeEntry(entry)) {
+      return `${base} (rule: ${rule}) Installed third-party dependency files such as package metadata or documentation can match a token pattern. Confirm no credentials are stored there, record your installed requirements, remove the flagged dependency before retrying backup or rebuild, and reinstall it after backup or rebuild succeeds; otherwise move real credentials to supported OpenShell credential storage and retry.`;
+    }
+    return `${base} (rule: ${rule}) Move credentials to supported OpenShell credential storage and retry.`;
+  }
+  const category =
+    diagnostic.kind === "sqlite-inspection"
+      ? `sqlite-inspection/${diagnostic.reason}`
+      : diagnostic.kind;
+  return `${base} (category: ${category}) Archive or file inspection could not verify that the content is credential-free. Inspect the reported path and retry.`;
+}
+
 function nativeArchiveRawCredentialViolation(
   archivePath: string,
   deadlineMs: number | undefined,
@@ -2275,8 +2397,11 @@ function nativeArchiveRawCredentialViolation(
         );
         if (violation === "deadline") return { entry, deadlineExpired: true };
         if (violation === null) return "native state credential scan";
-        if (violation) reportDiagnostic({ kind: "credential-content" });
-        return violation ? entry : null;
+        if (violation) {
+          reportDiagnostic({ kind: "credential-content", finding: { rule: violation } });
+          return entry;
+        }
+        return null;
       },
       deadlineMs,
     );
@@ -2315,8 +2440,7 @@ function nativeArchiveCredentialViolation(
     if (entry.endsWith("/")) continue;
     const fileName = path.posix.basename(entry).toLowerCase();
     const isLockfile = isDependencyLockfile(fileName);
-    const segments = path.posix.normalize(entry.replace(/^\.\//u, "")).split("/");
-    const isDependencyPackage = fileName === "package.json" && segments.includes("node_modules");
+    const isDependencyPackage = fileName === "package.json" && isNativeDependencyTreeEntry(entry);
     const dcodeSessionsDatabaseRole = dcodeSessionsDatabaseEntryRole(entry);
     const isOpenClawDatabase = isOpenClawDatabaseEntry(entry);
     const isSensitive = isSensitiveFile(fileName);
@@ -2438,14 +2562,25 @@ function nativeArchiveCredentialViolation(
         continue;
       }
       const raw = extractedCandidate.content.toString("utf8");
+      if (candidate.isLockfile) {
+        const diagnostic = dependencyLockfileDiagnostic(candidate.fileName, raw);
+        if (diagnostic) {
+          reportDiagnostic(diagnostic);
+          return candidate.entry;
+        }
+        continue;
+      }
+      if (candidate.isDependencyPackage) {
+        const diagnostic = dependencyPackageManifestDiagnostic(raw);
+        if (diagnostic) {
+          reportDiagnostic(diagnostic);
+          return candidate.entry;
+        }
+        continue;
+      }
       if (
-        (candidate.isLockfile && dependencyLockfileContainsCredential(candidate.fileName, raw)) ||
-        (candidate.isDependencyPackage && !dependencyPackageManifestIsCredentialFree(raw)) ||
-        (!candidate.isLockfile && candidate.isEnv && sanitizeEnvFileContent(raw) !== raw) ||
-        (!candidate.isLockfile &&
-          !candidate.isDependencyPackage &&
-          !candidate.isEnv &&
-          !structuredContentIsCredentialFree(candidate.entry, raw))
+        (candidate.isEnv && sanitizeEnvFileContent(raw) !== raw) ||
+        (!candidate.isEnv && !structuredContentIsCredentialFree(candidate.entry, raw))
       ) {
         reportDiagnostic({ kind: "credential-content" });
         return candidate.entry;
@@ -2798,6 +2933,7 @@ function capturePreparedNativeState(
           "source=$1",
           "sqlite_stage=$2",
           "exclude_openclaw_plugin_deps=${3:-}",
+          "exclude_hermes_cache=${4:-}",
           "if tar --hard-dereference -cf - --files-from /dev/null >/dev/null 2>&1; then",
           `  set -- tar -C "$source" --hard-dereference ${nativeStateCaptureTarExcludes(agentName)} '--transform=s|^modern$|./.openclaw/state/openclaw.sqlite|' '--transform=s|^legacy$|./.openclaw-data/state/openclaw.sqlite|' -cf - .`,
           '  [ ! -f "$sqlite_stage/modern" ] || set -- "$@" -C "$sqlite_stage" modern',
@@ -2817,6 +2953,9 @@ function capturePreparedNativeState(
           '    prune_staged_cache "$stage/.openclaw" plugin-runtime-deps || { cleanup_stage; exit 1; }',
           '    prune_staged_cache "$stage/.openclaw-data" plugin-runtime-deps || { cleanup_stage; exit 1; }',
           "  fi",
+          '  if [ "$exclude_hermes_cache" = 1 ]; then',
+          '    prune_staged_cache "$stage" .cache || { cleanup_stage; exit 1; }',
+          "  fi",
           '  rm -rf -- "$stage"/.openclaw/agents/main/sessions/nemoclaw-onboard-warmup-*',
           '  rm -f -- "$stage/.openclaw/state/openclaw.sqlite"*',
           '  rm -f -- "$stage/.openclaw-data/state/openclaw.sqlite"*',
@@ -2835,6 +2974,7 @@ function capturePreparedNativeState(
         source.directory,
         sqliteStage,
         agentName === "openclaw" ? "1" : "0",
+        agentName === "hermes" ? "1" : "0",
       ],
       {
         env: {
@@ -3021,9 +3161,9 @@ function backupNativeSandboxState(
           'for pid in $candidates; do case " $stopped " in *" $pid "*) ;; *) exit 21 ;; esac; done',
           'if [ -e "$root/.openclaw/state/openclaw.sqlite" ] || [ -L "$root/.openclaw/state/openclaw.sqlite" ] || [ -e "$root/.openclaw-data/state/openclaw.sqlite" ] || [ -L "$root/.openclaw-data/state/openclaw.sqlite" ]; then command -v node >/dev/null 2>&1 || exit 22; node --no-warnings -e ' +
             shellQuote(OPENCLAW_SQLITE_COPY_SCRIPT) +
-            ' "$root" .openclaw/state/openclaw.sqlite "$db_stage/modern" || exit 22; node --no-warnings -e ' +
+            ' "$root" .openclaw/state/openclaw.sqlite "$db_stage/modern" || { status=$?; [ "$status" -eq 23 ] && exit 23; exit 22; }; node --no-warnings -e ' +
             shellQuote(OPENCLAW_SQLITE_COPY_SCRIPT) +
-            ' "$root" .openclaw-data/state/openclaw.sqlite "$db_stage/legacy" || exit 22; fi',
+            ' "$root" .openclaw-data/state/openclaw.sqlite "$db_stage/legacy" || { status=$?; [ "$status" -eq 23 ] && exit 23; exit 22; }; fi',
           // Expand hard links into independent file content without following
           // symbolic links; GNU tar's --hard-dereference is hard-link-only.
           `set -- tar -C "$root" --hard-dereference ${nativeStateCaptureTarExcludes(agentName)} '--transform=s|^modern$|./.openclaw/state/openclaw.sqlite|' '--transform=s|^legacy$|./.openclaw-data/state/openclaw.sqlite|' -cf - .`,
@@ -3080,12 +3220,15 @@ function backupNativeSandboxState(
         !options.nativeStateSource &&
         result.status === 1 &&
         /file changed as we read it/iu.test(result.stderr?.toString() ?? "");
-      // Exit 21 is the quiesce guard: the booting sandbox kept spawning or
-      // forking same-UID processes while the capture froze the tree, so no
-      // consistent filesystem boundary existed to archive. This is a transient
-      // boot condition, not a transport failure or an audit rejection, so it is
-      // surfaced separately for the stopped-sandbox backup flow to retry.
-      const nativeChurn = !options.nativeStateSource && result.status === 21 && !result.signal;
+      // Exit 21 is the process-quiescence guard; exit 23 is SQLite BUSY/LOCKED
+      // while writers were frozen. The EXIT trap resumes them before this
+      // result can reach the stopped-sandbox flow's bounded retry. Other copy,
+      // transport, and audit failures remain nonretryable.
+      const nativeChurn =
+        !options.nativeStateSource &&
+        (result.status === 21 || result.status === 23) &&
+        !result.signal &&
+        !result.error;
       return nativeStateFailure(
         changedDuringRead
           ? "Native home/workspace capture changed while it was read after quiescing; no backup was published. Retry after stopping the sandbox."
@@ -3186,7 +3329,7 @@ function backupNativeSandboxState(
       return nativeStateFailure(
         agentName === "langchain-deepagents-code"
           ? formatDcodeScanDiagnostic(credentialViolation, scanDiagnostic)
-          : `Rebuild was aborted because the native state archive contains credential-bearing or uninspectable content at '${credentialViolation}'. Move credentials to supported OpenShell credential storage and retry.`,
+          : formatNativeArchiveRefusal(credentialViolation, scanDiagnostic),
       );
     }
     if (backupDeadlineExpired(options.deadlineMs)) {
@@ -3464,6 +3607,9 @@ export async function restoreSandboxState(
   }
   return restoreSandboxStateInternal(sandboxName, backupPath, {
     targetAgentType: String(target.agent || "openclaw"),
+    ...(options.prepareHermesIntegrity
+      ? { prepareHermesIntegrity: options.prepareHermesIntegrity }
+      : {}),
     ...(options.authority ? { authority: options.authority } : {}),
     ...(options.validateBeforeMutation
       ? { validateBeforeMutation: options.validateBeforeMutation }
@@ -3478,6 +3624,9 @@ export async function restoreRecreatedSandboxState(
 ): Promise<RestoreResult> {
   return restoreSandboxStateInternal(sandboxName, backupPath, {
     targetAgentType: options.targetAgentType,
+    ...(options.prepareHermesIntegrity
+      ? { prepareHermesIntegrity: options.prepareHermesIntegrity }
+      : {}),
     ...(options.runtimeSelection ? { runtimeSelection: options.runtimeSelection } : {}),
     ...(options.keepReplacementDeepAgentsConfig
       ? { keepReplacementDeepAgentsConfig: true as const }
@@ -3489,18 +3638,56 @@ export async function restoreRecreatedSandboxState(
   });
 }
 
+/** Read trust inputs from the same private descriptor that is streamed to restore. */
+function readHermesSnapshotIntegrityInputs(descriptor: number): HermesSnapshotIntegrityInputs {
+  const inputs = new Map<string, Buffer>();
+  const limits = new Map([
+    [".hermes/config.yaml", 16 * 1024 * 1024],
+    [".hermes/.env", 4 * 1024 * 1024],
+  ]);
+  const violation = walkNativeTarMembers(
+    descriptor,
+    undefined,
+    (entry, type, offset, size) => {
+      const name = path.posix.normalize(entry).replace(/\/+$/u, "");
+      const limit = limits.get(name);
+      if (limit === undefined) return null;
+      if (inputs.has(name) || (type !== "0" && type !== "\0") || size > limit) {
+        return "Hermes snapshot integrity inputs must be unique bounded regular files";
+      }
+      const bytes = readArchiveRange(descriptor, offset, size);
+      if (!bytes) return "Hermes snapshot integrity input is unreadable";
+      inputs.set(name, bytes);
+      return null;
+    },
+    Date.now() + NATIVE_STATE_CAPTURE_TIMEOUT_MS,
+  );
+  if (violation) throw new Error("Hermes snapshot integrity inputs are unsafe or unreadable");
+  const config = inputs.get(".hermes/config.yaml");
+  const env = inputs.get(".hermes/.env");
+  if (!config || !env) throw new Error("Hermes snapshot is missing config.yaml or .env");
+  return {
+    config,
+    configSha256: createHash("sha256").update(config).digest("hex"),
+    envSha256: createHash("sha256").update(env).digest("hex"),
+  };
+}
+
 async function restoreNativeSandboxState(
   sandboxName: string,
   backupPath: string,
   options: InternalRestoreOptions,
 ): Promise<RestoreResult> {
+  let hermesMaintenanceAttempted = false;
   const failure = (error: string): RestoreResult => ({
     success: false,
     restoredDirs: [],
     failedDirs: ["."],
     restoredFiles: [],
     failedFiles: [],
-    error,
+    error: hermesMaintenanceAttempted
+      ? `${error}. Hermes startup may remain held. Keep the snapshot at '${backupPath}' and the target for recovery; do not replace this snapshot with a backup of partially restored state.`
+      : error,
   });
   const manifest = readManifest(backupPath);
   if (
@@ -3535,6 +3722,26 @@ async function restoreNativeSandboxState(
   const archiveFd = openedArchive.descriptor;
 
   try {
+    const hermesInputs =
+      options.targetAgentType === "hermes" ? readHermesSnapshotIntegrityInputs(archiveFd) : null;
+    if (hermesInputs && !options.prepareHermesIntegrity) {
+      return failure("Hermes snapshot restore requires prepared runtime integrity authority");
+    }
+    const hermesIntegrity = hermesInputs
+      ? await options.prepareHermesIntegrity!(loadAgent(options.targetAgentType).healthProbe)
+      : null;
+    if (
+      hermesInputs &&
+      (!hermesIntegrity ||
+        typeof hermesIntegrity.begin !== "function" ||
+        typeof hermesIntegrity.assertCurrent !== "function" ||
+        typeof hermesIntegrity.wrapRestoreCommand !== "function" ||
+        typeof hermesIntegrity.publish !== "function" ||
+        typeof hermesIntegrity.release !== "function" ||
+        typeof hermesIntegrity.assertReleased !== "function")
+    ) {
+      return failure("Hermes snapshot preparation returned no valid runtime integrity authority");
+    }
     const selectedEnv = options.runtimeSelection
       ? buildSelectedOpenShellSubprocessEnv(options.runtimeSelection)
       : undefined;
@@ -3552,17 +3759,27 @@ async function restoreNativeSandboxState(
       }
       const mutationError = await validateSnapshotRestoreMutation(backupPath, options);
       if (mutationError) return failure(mutationError);
+      if (hermesIntegrity) {
+        hermesMaintenanceAttempted = true;
+        await hermesIntegrity.begin(manifest.nativeState!.sha256, selectedEnv);
+        const heldMutationError = await validateSnapshotRestoreMutation(backupPath, options);
+        if (heldMutationError) return failure(heldMutationError);
+      }
+      await hermesIntegrity?.assertCurrent();
 
       const restoreScript = [
         "root=$1",
         "keep_dcode_config=${2:-}",
         "preserve_openclaw_plugin_deps=${3:-}",
+        "preserve_hermes_cache=${4:-}",
         '{ [ -d "$root" ] && [ ! -L "$root" ]; } || exit 20',
         'stage="$(mktemp -d "$root/.nemoclaw-native-restore.XXXXXX")"',
         "trap '" +
           'find -P "$stage" -type d -exec chmod -- u+rwx {} \\; 2>/dev/null || :; rm -rf -- "$stage"' +
           "' EXIT HUP INT TERM",
-        'tar --no-same-owner -xf - -C "$stage"',
+        // Preserve archived sharing permissions without changing the caller's
+        // umask for replacement-only directories or restoring archive ownership.
+        '(umask 000; tar --no-same-owner -xf - -C "$stage")',
         'if find "$stage" -type f -links +1 -print -quit | grep -q .; then echo "native restore archive contains a hard link" >&2; exit 21; fi',
         'if [ "$preserve_openclaw_plugin_deps" = 1 ] && { [ -L "$stage/.openclaw" ] || [ -L "$root/.openclaw" ] || [ -L "$stage/.openclaw-data" ] || [ -L "$root/.openclaw-data" ]; }; then echo "cannot preserve OpenClaw plugin-runtime-deps through a symbolic link" >&2; exit 23; fi',
         'if [ "$preserve_openclaw_plugin_deps" = 1 ] && { { [ -e "$stage/.openclaw" ] && [ ! -d "$stage/.openclaw" ]; } || { [ -e "$stage/.openclaw-data" ] && [ ! -d "$stage/.openclaw-data" ] && { [ -e "$root/.openclaw-data/plugin-runtime-deps" ] || [ -L "$root/.openclaw-data/plugin-runtime-deps" ]; }; }; }; then echo "cannot preserve OpenClaw plugin-runtime-deps beneath a non-directory archive entry" >&2; exit 23; fi',
@@ -3584,6 +3801,9 @@ async function restoreNativeSandboxState(
         '  prune_staged_cache "$stage/.openclaw-data" plugin-runtime-deps "$keep_legacy_write"',
         '  if [ ! -e "$stage/.openclaw-data" ] && { [ -e "$root/.openclaw-data/plugin-runtime-deps" ] || [ -L "$root/.openclaw-data/plugin-runtime-deps" ]; }; then mkdir -p -- "$stage/.openclaw-data"; fi',
         "fi",
+        'if [ "$preserve_hermes_cache" = 1 ]; then',
+        '  prune_staged_cache "$stage" .cache 1',
+        "fi",
         'uid="$(id -u)"',
         "preserve_replacement_path() {",
         '  case "$1" in',
@@ -3591,6 +3811,7 @@ async function restoreNativeSandboxState(
         "  esac",
         '  [ "$keep_dcode_config" = 1 ] && [ "$1" = .deepagents/config.toml ] && return 0',
         '  [ "$preserve_openclaw_plugin_deps" = 1 ] && { [ "$1" = .openclaw/plugin-runtime-deps ] || [ "$1" = .openclaw-data/plugin-runtime-deps ]; } && return 0',
+        '  [ "$preserve_hermes_cache" = 1 ] && [ "$1" = .cache ] && return 0',
         "  return 1",
         "}",
         "restore_dir() {",
@@ -3645,7 +3866,11 @@ async function restoreNativeSandboxState(
           ? "1"
           : "0";
       const preserveOpenClawPluginDeps = options.targetAgentType === "openclaw" ? "1" : "0";
-      const command = `bash -ceu ${shellQuote(restoreScript)} -- ${shellQuote(rootResult.root)} ${keepDcodeConfig} ${preserveOpenClawPluginDeps}`;
+      const preserveHermesCache = options.targetAgentType === "hermes" ? "1" : "0";
+      const restoreCommand = `bash -ceu ${shellQuote(restoreScript)} -- ${shellQuote(rootResult.root)} ${keepDcodeConfig} ${preserveOpenClawPluginDeps} ${preserveHermesCache}`;
+      const command = hermesIntegrity
+        ? hermesIntegrity.wrapRestoreCommand(restoreCommand).map(shellQuote).join(" ")
+        : restoreCommand;
       const result = spawnSync("ssh", [...sshArgs(temporary.file, sandboxName), command], {
         ...(selectedEnv ? { env: selectedEnv } : {}),
         stdio: [archiveFd, "pipe", "pipe"],
@@ -3660,15 +3885,27 @@ async function restoreNativeSandboxState(
             : result.stderr?.toString().trim() || `exit ${String(result.status)}`);
         return failure(`Native home/workspace restore failed: ${detail.substring(0, 240)}`);
       }
+      if (hermesIntegrity && hermesInputs) {
+        const publicationError = await validateSnapshotRestoreMutation(backupPath, options);
+        if (publicationError) return failure(publicationError);
+        await hermesIntegrity.publish(hermesInputs);
+        await hermesIntegrity.release();
+        await hermesIntegrity.assertReleased();
+      }
       return {
         success: true,
         restoredDirs: ["."],
         failedDirs: [],
         restoredFiles: [],
         failedFiles: [],
+        ...(hermesIntegrity ? { verifyHermesRestoredStartup: hermesIntegrity.assertReleased } : {}),
       };
     };
     return withSshCleanupResult(await runWithTempSshConfigCleanupAsync(temporary, restore));
+  } catch (error) {
+    return failure(
+      error instanceof Error ? error.message : "Native restore integrity validation failed",
+    );
   } finally {
     closeSync(archiveFd);
   }

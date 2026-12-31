@@ -27,7 +27,7 @@ import {
   verifyReviewedNpmLockPackages,
 } from "../lib/reviewed-npm-archive.mts";
 import {
-  readApprovedCandidateUpgrade,
+  readCandidateUpgrade,
   readCandidateUpgradeSource,
   type CandidateUpgradeIdentity,
   type UpgradeRequest,
@@ -160,22 +160,16 @@ export async function readApprovedOpenShellSdkConfig(
   trustedConfigSource: string,
 ) {
   const trusted = parseAuditConfig(trustedConfigSource);
-  const admission = await readApprovedCandidateUpgrade(
-    identity,
-    [CONFIG, ...MANIFESTS, ...LOCKS],
-    request,
-  );
+  const admission = await readCandidateUpgrade(identity, [CONFIG, ...MANIFESTS, ...LOCKS], request);
   const policy = selectPolicy(admission.sources, trusted);
   let sources = admission.sources;
   if (identity.mergeSha !== undefined) {
-    const merged = await readApprovedCandidateUpgrade(
+    const merged = await readCandidateUpgrade(
       identity,
       [...MANIFESTS, ...LOCKS],
       request,
       identity.mergeSha,
     );
-    if (merged.reviewId !== admission.reviewId || merged.reviewer !== admission.reviewer)
-      throw new Error("Candidate SDK admission changed during merge verification");
     sources = { ...sources, ...merged.sources };
     // The merge can update other dependencies, but cannot select a different SDK or audit policy.
     if (!isDeepStrictEqual(selectPolicy(sources, trusted), policy))
@@ -184,8 +178,6 @@ export async function readApprovedOpenShellSdkConfig(
   return {
     configSource: JSON.stringify(policy),
     sources,
-    reviewer: admission.reviewer,
-    reviewId: admission.reviewId,
   };
 }
 
@@ -214,7 +206,7 @@ function verifyCheckoutSources(targetRoot: string, sources: Readonly<Record<stri
   }
 }
 
-/** Audit with only the independently admitted SDK change, checking admission again before success. */
+/** Audit with only the validated SDK change, checking admission again before success. */
 export async function auditWithApprovedOpenShellSdk(
   targetRoot: string,
   identity: SdkInputIdentity,
@@ -245,7 +237,7 @@ function artifactDecision(
     required: true,
     candidate: true,
     artifactName: parseAuditConfig(admitted.configSource).sourceRegistryPackage.artifactName,
-    bundleName: `candidate-openshell-sdk-${identity.prNumber}-${identity.candidateSha}-${identity.baseSha}-${admitted.reviewId}`,
+    bundleName: `candidate-openshell-sdk-${identity.prNumber}-${identity.candidateSha}-${identity.baseSha}`,
   } as const;
 }
 

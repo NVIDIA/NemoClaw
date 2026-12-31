@@ -65,7 +65,7 @@ failure class. Fix sibling instances only when they share the cause and fit the 
 
 The focused tar remediation tests reject subprocess use in the tar replacement path. The opt-in
 image regression also runs the real remediator in a Docker build step with `--network=none`, using a cached Node 24.22.1 image,
-the reviewed npm 12.2.1 archive, and an installed managed messaging graph. It verifies tar 8.1.0,
+the reviewed npm 12.2.1 archive, and an installed managed messaging graph. It verifies tar 8.1.6,
 npm/npx startup, repeatability, an unchanged lock, and rejection of tampered tar code before replacement.
 The npm archive is authenticated against the repository lock before extraction.
 

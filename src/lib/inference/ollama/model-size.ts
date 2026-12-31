@@ -69,6 +69,7 @@ export function probeRegistrySize(model: string, capture: CaptureFn = runCapture
     return null;
   }
 
+  if (parsed === null || typeof parsed !== "object") return null;
   const layers = (parsed as { layers?: unknown }).layers;
   if (!Array.isArray(layers) || layers.length === 0) return null;
 

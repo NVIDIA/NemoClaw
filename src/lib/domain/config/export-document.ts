@@ -6,17 +6,20 @@ import type { NemoClawConfigDocumentName, NemoClawConfigDocumentUid } from "../.
 import type {
   V1Alpha1Export,
   V1Alpha1ExportAgent,
+  V1Alpha1ExportIntegration,
   V1Alpha1ExportSandbox,
+  V1Alpha1ExportSkills,
+  V1Alpha1ExportTools,
+  V1Alpha1ExportVolumeMount,
   V1Alpha1FabricHarnessKind,
 } from "../../config/v1alpha1-export";
+import type { WebSearchProvider } from "../../inference/web-search/provider";
 import type { VerifiedExportSource } from "./export-evidence";
+import { mapExportInterfaces } from "./export-interfaces";
+import type { MessagingExport } from "./export-messaging-document";
+import { isProviderBoundEndpoint, type PolicyEndpoint } from "./export-messaging-mapping";
 
-/**
- * v1 requires a digest-pinned agent `image.ref` and service `image`. None of v0's agent images
- * (OpenClaw, Hermes, Deep Agents) ships Fabric or its adapter, v0 has no v1 vLLM or Ollama service
- * image, and v1 publishes none yet. The export writes this parseable stand-in, and the export report
- * names each place it appears.
- */
+/** A parseable stand-in when the export needs a destination image digest. */
 export const V1_IMAGE_REF_PLACEHOLDER = `REPLACE-ME@sha256:${"0".repeat(64)}`;
 /**
  * OpenShell names the network policy it composes from an attached provider with this prefix
@@ -28,6 +31,20 @@ export const OPENSHELL_PROVIDER_RULE_PREFIX = "_provider_";
 
 export function isOpenShellProviderRule(name: string): boolean {
   return name.startsWith(OPENSHELL_PROVIDER_RULE_PREFIX);
+}
+
+/**
+ * OpenShell marks an endpoint `advisor_proposed` when an approved policy-advisor proposal adds it
+ * or merges into an authored endpoint for the same host and port. OpenShell lets such an endpoint
+ * reach only public addresses, while an authored exact host may also reach private ones. v1 has
+ * no marker for that limit, so the export stops instead of writing these endpoints.
+ */
+export function isAdvisorProposedEndpoint(endpoint: unknown): boolean {
+  return (
+    typeof endpoint === "object" &&
+    endpoint !== null &&
+    (endpoint as { advisor_proposed?: unknown }).advisor_proposed === true
+  );
 }
 
 /** Explicit-policy sections that describe the source image rather than its network access. */
@@ -87,6 +104,7 @@ function inferenceProvider(
 function ollamaService(
   source: VerifiedExportSource,
   bridgeAddress: string,
+  image: string,
 ): NonNullable<V1Alpha1Export["spec"]["services"]>[string] {
   if (!("serving" in source.inference) || source.inference.serving.backend !== "ollama") {
     throw new Error("Only verified attached Ollama inference can create an Ollama proxy service.");
@@ -94,7 +112,7 @@ function ollamaService(
   const { daemon, proxy, model } = source.inference.serving;
   return {
     kind: "ollamaProxy",
-    image: V1_IMAGE_REF_PLACEHOLDER,
+    image,
     endpoint: `http://${bridgeAddress}:${proxy.hostPort}/v1`,
     upstream: {
       endpoint: `http://127.0.0.1:${daemon.hostPort}/v1`,
@@ -141,10 +159,11 @@ function vllmService(
 function exportServices(
   source: VerifiedExportSource,
   bridgeAddress: string,
+  ollamaProxyImageRef: string,
 ): V1Alpha1Export["spec"]["services"] | undefined {
   if (!("serving" in source.inference)) return undefined;
   if (source.inference.serving.backend === "ollama") {
-    return { [OLLAMA_SERVICE_NAME]: ollamaService(source, bridgeAddress) };
+    return { [OLLAMA_SERVICE_NAME]: ollamaService(source, bridgeAddress, ollamaProxyImageRef) };
   }
   return { [VLLM_SERVICE_NAME]: vllmService(source) };
 }
@@ -157,12 +176,180 @@ const FABRIC_HARNESS_KIND: Readonly<
   "langchain-deepagents-code": "nvidia.fabric.langchain.deepagents",
 };
 
-function exportHarness(source: VerifiedExportSource): V1Alpha1ExportSandbox["harness"] {
+/**
+ * OpenShell's REST `read-write` access preset (`AccessPreset::methods` in openshell-policy-schema).
+ * v0's Brave profile grants it on every path of its endpoint.
+ */
+const READ_WRITE_METHODS = ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"] as const;
+
+/**
+ * The v1 search API for each v0 web-search provider profile in
+ * `nemoclaw-blueprint/provider-profiles`, with the profile's endpoint, key placement, and allowed
+ * requests. v1 sends an `api` key with every method on every path when `rules` is omitted, so
+ * Brave's read-write grant is written as rules. `sandboxEnv` is the variable that OpenClaw's
+ * plugin, or Hermes's Tavily client, reads.
+ */
+export const SEARCH_API_DEFINITIONS = {
+  brave: {
+    kind: "api",
+    endpoints: ["https://api.search.brave.com"],
+    sandboxEnv: "BRAVE_API_KEY",
+    authStyle: "header",
+    headerName: "X-Subscription-Token",
+    rules: READ_WRITE_METHODS.map((method) => ({ allow: { method, path: "/**" } })),
+  },
+  tavily: {
+    kind: "api",
+    endpoints: ["https://api.tavily.com"],
+    sandboxEnv: "TAVILY_API_KEY",
+    rules: [
+      { allow: { method: "POST", path: "/search" } },
+      { allow: { method: "POST", path: "/extract" } },
+    ],
+  },
+} as const satisfies Record<WebSearchProvider, Omit<V1Alpha1ExportIntegration, "credential">>;
+
+/**
+ * v0 OpenClaw images bundle the Brave and Tavily plugins and the Discord, Slack, and Teams
+ * plugins; v1's OpenClaw image has none of them. The export loads each plugin it needs from one
+ * volume that the operator prepares before apply, with a folder for each plugin. OpenShell admits
+ * a volume for one workspace, and v1 names each deployment's workspace from `metadata.uid`, so the
+ * volume name includes that UID.
+ */
+export function openClawPluginVolume(documentUid: NemoClawConfigDocumentUid): string {
+  return `openclaw-plugins-${documentUid}`;
+}
+export const OPENCLAW_PLUGIN_MOUNT = "/sandbox/plugins";
+
+/** The IDs of the plugins an OpenClaw sandbox loads from the volume: search first, then channels. */
+function externalPlugins(source: VerifiedExportSource, messaging: MessagingExport): string[] {
+  const search =
+    source.agent === "openclaw" && source.webSearch !== undefined
+      ? [source.webSearch.provider]
+      : [];
+  return [...search, ...messaging.plugins.map(({ id }) => id)];
+}
+
+/**
+ * OpenClaw activates search and channel plugins only through the plugins it loads; Hermes needs
+ * no setting.
+ */
+function pluginSettings(
+  source: VerifiedExportSource,
+  messaging: MessagingExport,
+): V1Alpha1ExportSandbox["harness"]["settings"] {
+  const plugins = externalPlugins(source, messaging);
+  if (plugins.length === 0) return undefined;
   return {
-    kind: FABRIC_HARNESS_KIND[source.agent],
+    plugins: {
+      external: {
+        paths: plugins.map((id) => `${OPENCLAW_PLUGIN_MOUNT}/${id}`),
+        entries: Object.fromEntries(plugins.map((id) => [id, { enabled: true }])),
+      },
+    },
+  };
+}
+
+/** The read-only volume that holds the plugins the sandbox loads. */
+function pluginMounts(
+  source: VerifiedExportSource,
+  messaging: MessagingExport,
+  documentUid: NemoClawConfigDocumentUid,
+): V1Alpha1ExportVolumeMount[] {
+  if (externalPlugins(source, messaging).length === 0) return [];
+  return [
+    {
+      type: "volume",
+      source: openClawPluginVolume(documentUid),
+      target: OPENCLAW_PLUGIN_MOUNT,
+      read_only: true,
+    },
+  ];
+}
+
+export function exportFabricAdapter(
+  agent: VerifiedExportSource["agent"],
+): V1Alpha1FabricHarnessKind {
+  return FABRIC_HARNESS_KIND[agent];
+}
+
+function openclawToolsSettings(source: VerifiedExportSource): Record<string, unknown> | undefined {
+  const toolSettings = source.agentTooling?.toolSettings;
+  const tools: Record<string, unknown> = {};
+  if (toolSettings?.openclawToolSearch !== undefined) {
+    tools.toolSearch = toolSettings.openclawToolSearch;
+  } else if (source.tools !== undefined) {
+    tools.toolSearch = source.tools.disclosure === "progressive";
+  }
+  if (toolSettings?.openclawCodeMode !== undefined) tools.codeMode = toolSettings.openclawCodeMode;
+  if (toolSettings?.openclawNotifyOnExit !== undefined) {
+    tools.exec = { notifyOnExit: toolSettings.openclawNotifyOnExit };
+  }
+  return Object.keys(tools).length > 0 ? tools : undefined;
+}
+
+function openclawHarnessSettings(
+  source: VerifiedExportSource,
+  messaging: MessagingExport,
+): Record<string, unknown> | undefined {
+  const tools = openclawToolsSettings(source);
+  const dreaming = source.agentTooling?.toolSettings.memoryCoreDreaming;
+  const externalPluginsBlock = pluginSettings(source, messaging)?.plugins;
+  const plugins: Record<string, unknown> = {
+    ...(externalPluginsBlock ?? {}),
+    ...(dreaming === undefined
+      ? {}
+      : {
+          bundled: {
+            entries: {
+              "memory-core": { config: { dreaming: { enabled: dreaming } } },
+            },
+          },
+        }),
+  };
+  const settings: Record<string, unknown> = {};
+  if (tools) settings.tools = tools;
+  if (Object.keys(plugins).length > 0) settings.plugins = plugins;
+  return Object.keys(settings).length > 0 ? settings : undefined;
+}
+
+function hermesHarnessSettings(source: VerifiedExportSource): Record<string, unknown> | undefined {
+  const settings: Record<string, unknown> = {};
+  if (source.tools !== undefined) {
+    settings.tools = { tool_search: { enabled: source.tools.disclosure === "progressive" } };
+  }
+  const controls = source.agentTooling?.toolSettings.hermesPluginControls;
+  if (controls && Object.keys(controls).length > 0) {
+    settings.plugins = { ...controls };
+  }
+  return Object.keys(settings).length > 0 ? settings : undefined;
+}
+
+function exportHarnessSettings(
+  source: VerifiedExportSource,
+  messaging: MessagingExport,
+): Record<string, unknown> | undefined {
+  if (source.agent === "openclaw") return openclawHarnessSettings(source, messaging);
+  if (source.agent === "hermes") return hermesHarnessSettings(source);
+  return undefined;
+}
+
+function exportHarness(
+  source: VerifiedExportSource,
+  messaging: MessagingExport,
+): V1Alpha1ExportSandbox["harness"] {
+  const toolingSettings = exportHarnessSettings(source, messaging);
+  const { interfaces } = mapExportInterfaces(source);
+  const settings =
+    toolingSettings || interfaces || messaging.settings
+      ? { ...toolingSettings, ...(interfaces ? { interfaces } : {}), ...messaging.settings }
+      : undefined;
+  return {
+    kind: exportFabricAdapter(source.agent),
     ...(source.execution?.timeoutSeconds === undefined
       ? {}
       : { runtime: { timeout_seconds: source.execution.timeoutSeconds } }),
+    ...(settings ? { settings } : {}),
   };
 }
 
@@ -178,14 +365,79 @@ function routeOverrides(source: VerifiedExportSource) {
   };
 }
 
-function exportAgent(source: VerifiedExportSource, providerName: string): V1Alpha1ExportAgent {
-  // v0's tool `disclosure` is an adapter-native control with no v1 home, so it is not exported.
+/** Mount target for the host-exported skills folder in v1 sandboxes. */
+export const EXPORTED_SKILLS_MOUNT_TARGET = "/sandbox/skills" as const;
+
+function exportedSkillBundled(
+  source: VerifiedExportSource,
+): V1Alpha1ExportSkills["bundled"] | undefined {
+  const bundled = source.agentTooling?.skills.bundled;
+  return source.agent === "hermes" ? (bundled ?? { enabled: true }) : bundled;
+}
+
+function exportAgentSkills(source: VerifiedExportSource): V1Alpha1ExportSkills | undefined {
+  if (source.agent === "langchain-deepagents-code") return undefined;
+  const hasEnabledSkills = (source.agentTooling?.skills.enabledSkills.length ?? 0) > 0;
+  const bundled = exportedSkillBundled(source);
+  if (!hasEnabledSkills && !bundled) return undefined;
+  return {
+    ...(hasEnabledSkills
+      ? {
+          directories: [{ folder: EXPORTED_SKILLS_MOUNT_TARGET }],
+          duplicates: "reject" as const,
+        }
+      : {}),
+    ...(bundled ? { bundled } : {}),
+  };
+}
+
+function exportAgentTools(source: VerifiedExportSource): V1Alpha1ExportTools | undefined {
+  const settings = source.agentTooling?.toolSettings;
+  if (!settings) return undefined;
+  const hasEnabled = settings.enabledTools !== undefined;
+  const hasBlocked = settings.blockedTools.length > 0;
+  if (!hasEnabled && !hasBlocked) return undefined;
+  return {
+    ...(hasEnabled ? { enabled: settings.enabledTools } : {}),
+    ...(hasBlocked ? { blocked: settings.blockedTools } : {}),
+  };
+}
+
+function exportAgentMcp(source: VerifiedExportSource): V1Alpha1ExportAgent["mcp"] | undefined {
+  const servers = source.agentTooling?.mcp?.servers ?? [];
+  if (servers.length === 0) return undefined;
+  return {
+    servers: Object.fromEntries(
+      servers.map((server) => [
+        server.server,
+        {
+          transport: "streamable-http" as const,
+          url: server.url,
+          exposure: "harness_native" as const,
+          custom_headers: {
+            Authorization: `Bearer \${${server.credentialEnv}}`,
+          },
+        },
+      ]),
+    ),
+  };
+}
+
+function exportAgent(
+  source: VerifiedExportSource,
+  providerName: string,
+  integrations: V1Alpha1Export["spec"]["integrations"],
+): V1Alpha1ExportAgent {
+  const tools = exportAgentTools(source);
+  const skills = exportAgentSkills(source);
+  const mcp = exportAgentMcp(source);
   return {
     name: "primary",
-    ...(source.webSearch === undefined
-      ? {}
-      : { integrationRefs: [`${source.webSearch.provider}-search` as const] }),
+    ...(integrations === undefined ? {} : { integrationRefs: Object.keys(integrations) }),
     ...(source.auth !== undefined ? { auth: { method: source.auth.method } } : {}),
+    ...(tools ? { tools } : {}),
+    ...(skills ? { skills } : {}),
+    ...(mcp ? { mcp } : {}),
     inference: {
       routes: [{ name: "primary", providerRef: providerName, overrides: routeOverrides(source) }],
     },
@@ -194,52 +446,141 @@ function exportAgent(source: VerifiedExportSource, providerName: string): V1Alph
 
 function targetEndpoint(endpoint: Record<string, unknown>): void {
   delete endpoint.provider_credentialed;
+  delete endpoint.advisor_proposed;
   // v1 names a raw TLS tunnel `skip`; OpenShell called the same behavior `passthrough`.
   if (endpoint.tls === "passthrough") endpoint.tls = "skip";
   // Omitting `tls` is v1's automatic TLS detection and termination, which `terminate` named.
   if (endpoint.tls === "terminate") delete endpoint.tls;
 }
 
+type PolicyNetwork = { endpoints?: Record<string, unknown>[] };
+
+/** What OpenShell tells the endpoints of one entry apart by. */
+function endpointPlace({ host, port, path }: Record<string, unknown>): string {
+  return JSON.stringify([host, port, path]);
+}
+
+/**
+ * The entry's endpoints that bind no source provider, then the replacements. OpenShell rejects
+ * two endpoints of one entry for the same host, port, and path when their settings differ, so a
+ * replacement is left out when the entry keeps an endpoint for the same three.
+ */
+function unboundEndpoints(
+  network: PolicyNetwork,
+  replacements: readonly PolicyEndpoint[],
+): Record<string, unknown>[] {
+  const kept = (network.endpoints ?? []).filter((endpoint) => !isProviderBoundEndpoint(endpoint));
+  const places = new Set(kept.map(endpointPlace));
+  const added = structuredClone(replacements) as Record<string, unknown>[];
+  return [...kept, ...added.filter((endpoint) => !places.has(endpointPlace(endpoint)))];
+}
+
+/**
+ * One exported policy entry. An exported channel's integration replaces the endpoints that bind
+ * a provider of the source sandbox. With `replacements`, the entry loses those endpoints, keeps
+ * its others, and takes the replacements.
+ */
+function exportedNetwork(
+  network: PolicyNetwork,
+  replacements?: readonly PolicyEndpoint[],
+): PolicyNetwork {
+  const endpoints = replacements ? unboundEndpoints(network, replacements) : network.endpoints;
+  endpoints?.forEach(targetEndpoint);
+  return endpoints ? { ...network, endpoints } : network;
+}
+
 /**
  * Project an OpenShell sandbox policy to the explicit v1 policy the export writes. Live checks
  * reuse it so their expected policy cannot drift from the export. The input is not changed.
  */
-export function exportedExplicitPolicy(sourcePolicy: unknown): Record<string, unknown> {
+export function exportedExplicitPolicy(
+  sourcePolicy: unknown,
+  leftOut: ReadonlySet<string> = new Set(),
+  unbound: ReadonlyMap<string, readonly PolicyEndpoint[]> = new Map(),
+): Record<string, unknown> {
   const policy = structuredClone(sourcePolicy) as Record<string, unknown>;
-  const composed = policy.network_policies as
-    | Record<string, { endpoints?: Record<string, unknown>[] }>
-    | undefined;
-  const networks =
-    composed &&
-    Object.fromEntries(Object.entries(composed).filter(([name]) => !isOpenShellProviderRule(name)));
-  if (networks) policy.network_policies = networks;
-  for (const network of Object.values(networks ?? {})) network.endpoints?.forEach(targetEndpoint);
+  const composed = policy.network_policies as Record<string, PolicyNetwork> | undefined;
+  if (composed) {
+    policy.network_policies = Object.fromEntries(
+      Object.entries(composed)
+        .filter(([name]) => !isOpenShellProviderRule(name) && !leftOut.has(name))
+        .map(([name, network]) => [name, exportedNetwork(network, unbound.get(name))]),
+    );
+  }
   // These sections describe the V0 image (its run_as identity and writable paths). The v1 image
   // differs, so they have no exact equivalent; the export report lists each one.
   for (const section of IMAGE_POLICY_SECTIONS) delete policy[section];
   return policy;
 }
 
-function exportSandbox(source: VerifiedExportSource, providerName: string): V1Alpha1ExportSandbox {
+function exportSandbox(
+  source: VerifiedExportSource,
+  providerName: string,
+  agentImageRef: string,
+  documentUid: NemoClawConfigDocumentUid,
+  messaging: MessagingExport,
+  integrations: V1Alpha1Export["spec"]["integrations"],
+): V1Alpha1ExportSandbox {
+  const mounts = pluginMounts(source, messaging, documentUid);
+  const droppedPolicies = new Set<string>([
+    ...messaging.droppedPolicies,
+    ...(source.agentTooling?.mcp?.droppedPolicyKeys ?? []),
+  ]);
   return {
-    network: { policy: { explicit: exportedExplicitPolicy(source.policy) } },
-    image: { ref: V1_IMAGE_REF_PLACEHOLDER },
-    harness: exportHarness(source),
-    agent: exportAgent(source, providerName),
+    network: {
+      policy: {
+        explicit: exportedExplicitPolicy(source.policy, droppedPolicies, messaging.unboundPolicies),
+      },
+    },
+    image: { ref: agentImageRef },
+    ...(mounts.length > 0 ? { driverConfig: { docker: { mounts } } } : {}),
+    ...(Object.keys(messaging.serviceExposures).length > 0
+      ? { serviceExposures: messaging.serviceExposures }
+      : {}),
+    harness: exportHarness(source, messaging),
+    agent: exportAgent(source, providerName, integrations),
   };
+}
+
+function searchIntegration(source: VerifiedExportSource): V1Alpha1Export["spec"]["integrations"] {
+  if (source.webSearch === undefined) return undefined;
+  const { provider, credential } = source.webSearch;
+  const integration: V1Alpha1ExportIntegration = {
+    ...SEARCH_API_DEFINITIONS[provider],
+    credential,
+  };
+  return { [`${provider}-search`]: integration };
+}
+
+function mcpIntegrations(source: VerifiedExportSource): V1Alpha1Export["spec"]["integrations"] {
+  const servers = source.agentTooling?.mcp?.servers ?? [];
+  if (servers.length === 0) return undefined;
+  return Object.fromEntries(
+    servers.map((server) => [
+      server.integrationName,
+      {
+        kind: "api" as const,
+        endpoints: [server.url],
+        credential: { env: server.credentialEnv },
+        sandboxEnv: server.credentialEnv,
+        mcp: {
+          rules: server.allowedMethods.map((method) => ({ allow: { method } })),
+        },
+      },
+    ]),
+  );
 }
 
 function exportIntegrations(
   source: VerifiedExportSource,
-): V1Alpha1Export["spec"]["integrations"] | undefined {
-  if (source.webSearch === undefined) return undefined;
-  return {
-    [`${source.webSearch.provider}-search`]: {
-      kind: "webSearch",
-      provider: source.webSearch.provider,
-      credential: source.webSearch.credential,
-    },
-  } as V1Alpha1Export["spec"]["integrations"];
+  messaging: MessagingExport,
+): V1Alpha1Export["spec"]["integrations"] {
+  const integrations = {
+    ...searchIntegration(source),
+    ...messaging.integrations,
+    ...mcpIntegrations(source),
+  };
+  return Object.keys(integrations).length > 0 ? integrations : undefined;
 }
 
 export interface ExportConfigBuildIdentity {
@@ -247,15 +588,33 @@ export interface ExportConfigBuildIdentity {
   readonly documentUid: NemoClawConfigDocumentUid;
 }
 
-/** Map one verified export source to an unbound aggregate document. */
+/**
+ * Map one verified export source to an unbound aggregate document. `messaging` is the source's
+ * channel mapping, which the caller computes once for the document and the report.
+ */
 export function buildExportConfig(
   source: VerifiedExportSource,
-  identity: ExportConfigBuildIdentity,
+  identity: ExportConfigBuildIdentity & {
+    readonly agentImageRef?: string;
+    readonly ollamaProxyImageRef?: string;
+  },
+  messaging: MessagingExport,
 ): V1Alpha1Export {
   const providerName = exportedProviderName(source.inference);
-  const services = exportServices(source, targetBridgeAddress(identity.documentUid));
-  const sandbox = exportSandbox(source, providerName);
-  const integrations = exportIntegrations(source);
+  const services = exportServices(
+    source,
+    targetBridgeAddress(identity.documentUid),
+    identity.ollamaProxyImageRef ?? V1_IMAGE_REF_PLACEHOLDER,
+  );
+  const integrations = exportIntegrations(source, messaging);
+  const sandbox = exportSandbox(
+    source,
+    providerName,
+    identity.agentImageRef ?? V1_IMAGE_REF_PLACEHOLDER,
+    identity.documentUid,
+    messaging,
+    integrations,
+  );
   const candidate = {
     apiVersion: "nemoclaw.nvidia.com/v1alpha1",
     kind: "NemoClawConfig",
@@ -263,8 +622,10 @@ export function buildExportConfig(
     spec: {
       gateway: {
         management: "managed",
-        runtime: { provider: "docker" },
-        endpoint: `http://127.0.0.1:${source.gateway.port}`,
+        target: { docker: { port: source.gateway.port } },
+        ...(sandbox.driverConfig
+          ? { config: { "openshell.drivers.docker": { allow_driver_config: true } } }
+          : {}),
       },
       ...(services ? { services } : {}),
       inferenceProviders: { [providerName]: inferenceProvider(source) },

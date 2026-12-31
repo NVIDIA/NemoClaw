@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
 
+import { prepareNativeBackupFixture } from "../helpers/onboard-native-backup-fixture";
 import { writeOkOpenshell } from "../helpers/onboard-openshell-fixture";
 
 const repoRoot = path.join(import.meta.dirname, "../..");
@@ -61,6 +62,16 @@ describe("createSandbox installer restore intent", () => {
       fs.mkdirSync(fakeBin, { recursive: true });
       writeOkOpenshell(fakeBin);
 
+      const backupManifest = prepareNativeBackupFixture(tmpDir, "openclaw", {
+        name: "marker.txt",
+        contents: "",
+      });
+      const { backupPath } = backupManifest;
+      fs.writeFileSync(
+        path.join(backupPath, "rebuild-manifest.json"),
+        JSON.stringify(backupManifest),
+      );
+
       const script = String.raw`
 const runner = require(${runnerPath});
 const fixtureMocks = require(${onboardScriptMocksPath});
@@ -73,7 +84,6 @@ const processRecovery = require(${processRecoveryPath});
 const childProcess = require("node:child_process");
 const { EventEmitter } = require("node:events");
 
-const PRE_UPGRADE_BACKUP = "/tmp/fake-pre-upgrade-backup";
 const events = [];
 processRecovery.beginUnregisteredOpenClawBackupQuiesce = async (sandboxName) => ({
   ok: true,
@@ -132,9 +142,10 @@ const createFixture = fixtureMocks.installVerifiedSandboxCreateFixture(registry,
   getSandbox: () => sourceEntry,
 });
 
+const getLatestBackup = sandboxState.getLatestBackup;
 sandboxState.getLatestBackup = (name) => {
   events.push({ kind: "getLatestBackup", name });
-  return { backupPath: PRE_UPGRADE_BACKUP, timestamp: "2026-05-25T00:00:00Z" };
+  return getLatestBackup(name);
 };
 sandboxState.backupSandboxState = (name) => {
   events.push({ kind: "backup", name });
@@ -336,7 +347,7 @@ const MARKER_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852
       assert.ok(restoreIndex > deleteIndex, "restore must happen after sandbox recreate");
       assert.equal(
         events[restoreIndex]?.backupPath,
-        "/tmp/fake-pre-upgrade-backup",
+        backupPath,
         "should restore from the selected pre-upgrade backup rather than a fresh backup",
       );
 

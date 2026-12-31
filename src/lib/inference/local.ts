@@ -30,7 +30,8 @@ import {
   type ContainerRuntime,
   containerCanReachHostLoopback,
   isWsl,
-  windowsProcessListensOnlyOnLoopback,
+  probeWindowsProcessTcpListener,
+  type WindowsProcessTcpListenerObservation,
   type WslDetectionOptions,
 } from "../platform";
 import { type CaptureResult, run, runCapture, runCaptureEx, shellQuote } from "../runner";
@@ -238,6 +239,9 @@ export interface WindowsHostOllamaRouteProtectionOptions {
   env?: NodeJS.ProcessEnv;
   dockerContextIsDefault?: typeof dockerContextIsDefaultFromBuild;
   loopbackOnly?: boolean;
+  runCaptureEx?: RunCaptureExFn;
+  nowMs?: () => number;
+  sleepMs?: (milliseconds: number) => void;
   prepareDockerEnvironment?: PrepareDockerEnvironmentFn;
 }
 
@@ -250,12 +254,60 @@ function windowsHostOllamaRawRouteSupported(
   return containerCanReachHostLoopback(runtime, wslDetection) && dockerContextIsDefault(env);
 }
 
-function probeWindowsHostOllamaLoopbackOnly(runCaptureImpl: RunCaptureFn): boolean {
-  return windowsProcessListensOnlyOnLoopback(runCaptureImpl, {
+let _verifiedWindowsOllamaLoopbackPids: readonly number[] | null = null;
+
+function sameWindowsPidSet(left: readonly number[] | null, right: readonly number[]): boolean {
+  return (
+    left !== null &&
+    left.length > 0 &&
+    left.length === right.length &&
+    left.every((pid, index) => pid === right[index])
+  );
+}
+
+/** Record a live Windows listener observation and update loopback PID continuity. */
+export function recordWindowsHostOllamaLoopbackObservation(
+  observation: WindowsProcessTcpListenerObservation,
+): boolean {
+  return evaluateWindowsHostOllamaLoopbackObservation(observation);
+}
+
+function evaluateWindowsHostOllamaLoopbackObservation(
+  observation: WindowsProcessTcpListenerObservation,
+): boolean {
+  if (observation.status === "loopback") {
+    _verifiedWindowsOllamaLoopbackPids = observation.pids.length > 0 ? observation.pids : null;
+    return true;
+  }
+  if (observation.status === "omitted") {
+    // Windows 11 26H1 ARM64 Build 28000.3501 can omit the active listener row from
+    // an otherwise valid TCP table once HTTP traffic creates TIME_WAIT connections.
+    // Preserve loopbackOnly only when the exact same ollama.exe PID set was already
+    // positively verified in this process.
+    if (sameWindowsPidSet(_verifiedWindowsOllamaLoopbackPids, observation.pids)) {
+      return true;
+    }
+    _verifiedWindowsOllamaLoopbackPids = null;
+    return false;
+  }
+  // Reject non-loopback listeners and failed/timed-out/deadline-exhausted probes.
+  _verifiedWindowsOllamaLoopbackPids = null;
+  return false;
+}
+
+function probeWindowsHostOllamaLoopbackOnly(
+  runCaptureImpl: RunCaptureFn,
+  options: Pick<WindowsHostOllamaRouteProtectionOptions, "runCaptureEx" | "nowMs" | "sleepMs"> = {},
+): boolean {
+  const observation = probeWindowsProcessTcpListener(runCaptureImpl, {
     processName: "ollama",
     port: OLLAMA_PORT,
     timeoutMs: WINDOWS_HOST_OLLAMA_PROBE_TIMEOUT_MS,
+    runCaptureEx: options.runCaptureEx,
+    nowMs: options.nowMs,
+    sleepMs: options.sleepMs,
   });
+  return evaluateWindowsHostOllamaLoopbackObservation(observation);
 }
 
 /** Revalidate every control before a Windows-host Ollama route is accepted. */
@@ -284,6 +336,7 @@ function probeWindowsHostOllamaRouteProtectionImpl(
     options.dockerContextIsDefault,
   );
   if (!supported) {
+    _verifiedWindowsOllamaLoopbackPids = null;
     return {
       loopbackOnly: false,
       reachable: false,
@@ -291,7 +344,15 @@ function probeWindowsHostOllamaRouteProtectionImpl(
       protected: false,
     };
   }
-  const loopbackOnly = options.loopbackOnly ?? probeWindowsHostOllamaLoopbackOnly(runCaptureImpl);
+  let loopbackOnly: boolean;
+  if (options.loopbackOnly !== undefined) {
+    if (options.loopbackOnly === false) {
+      _verifiedWindowsOllamaLoopbackPids = null;
+    }
+    loopbackOnly = options.loopbackOnly;
+  } else {
+    loopbackOnly = probeWindowsHostOllamaLoopbackOnly(runCaptureImpl, options);
+  }
 
   const capture = createOllamaApiCapture(
     runCaptureImpl,
@@ -522,6 +583,7 @@ export function clearPersistedOllamaHost(
 ): void {
   removeLocalAdapterFile(ollamaHostReceiptPath(stateRoot));
   _resolvedOllamaHost = null;
+  _verifiedWindowsOllamaLoopbackPids = null;
 }
 
 export function clearPersistedOllamaHostIfUnused(
@@ -611,19 +673,21 @@ export function prepareOllamaApiExecution(
       "Windows-host Ollama request blocked because Docker no longer targets the local default context",
     );
   }
-  if (
-    host === OLLAMA_HOST_DOCKER_INTERNAL &&
-    windowsHostOllamaRouteProtectionProbeDepth === 0 &&
-    !probeWindowsHostOllamaRouteProtection(options.runCaptureImpl ?? runCapture, {
+  if (host === OLLAMA_HOST_DOCKER_INTERNAL && windowsHostOllamaRouteProtectionProbeDepth === 0) {
+    const protection = probeWindowsHostOllamaRouteProtection(options.runCaptureImpl ?? runCapture, {
       dockerContextIsDefault: options.dockerContextIsDefault,
       env: sourceEnv,
       prepareDockerEnvironment: options.prepareDockerEnvironment,
-    }).protected
-  ) {
-    _resolvedOllamaHost = null;
-    throw new Error(
-      "Windows-host Ollama request blocked because the protected route no longer validates",
-    );
+    });
+    if (!protection.protected) {
+      _resolvedOllamaHost = null;
+      _verifiedWindowsOllamaLoopbackPids = null;
+      throw new Error(
+        "Windows-host Ollama request blocked because the protected route no longer validates " +
+          `(loopbackOnly=${protection.loopbackOnly}, reachable=${protection.reachable}, ` +
+          `hostValidationEnabled=${protection.hostValidationEnabled})`,
+      );
+    }
   }
   const prepared = (options.prepareDockerEnvironment ?? prepareIsolatedDockerEnvironment)();
   const executionEnv = dockerBuildSubprocessEnv(sourceEnv);
@@ -648,6 +712,7 @@ export function createOllamaApiCapture(
   runCaptureImpl?: RunCaptureFn,
   host: string = getResolvedOllamaHost(),
   prepareDockerEnvironment: PrepareDockerEnvironmentFn = prepareIsolatedDockerEnvironment,
+  onPrepareError?: (error: unknown) => void,
 ): RunCaptureFn {
   const capture = runCaptureImpl ?? runCapture;
   return (command, options) => {
@@ -659,6 +724,7 @@ export function createOllamaApiCapture(
         runCaptureImpl: capture,
       });
     } catch (error) {
+      onPrepareError?.(error);
       if (options?.ignoreError) return "";
       throw error;
     }
@@ -708,6 +774,7 @@ export function createOllamaApiCaptureEx(
 
 export function resetOllamaHostCache(): void {
   _resolvedOllamaHost = null;
+  _verifiedWindowsOllamaLoopbackPids = null;
 }
 
 // Explicitly pin the resolved host without probing. Used after a deliberate
@@ -2202,7 +2269,15 @@ export function getOllamaModelOptions(
     sleepSeconds(milliseconds / 1_000),
 ): string[] {
   const host = getResolvedOllamaHost();
-  const capture = createOllamaApiCapture(runCaptureImpl, host);
+  let lastPrepareError: string | null = null;
+  const capture = createOllamaApiCapture(
+    runCaptureImpl,
+    host,
+    prepareIsolatedDockerEnvironment,
+    (error) => {
+      lastPrepareError = error instanceof Error ? error.message : String(error);
+    },
+  );
   const modelDiscoveryRetryDelaysMs = [500, 1_000] as const;
   // Docker Desktop owns Windows-host reachability because host.docker.internal
   // may not resolve from WSL. Keep model discovery on the verified transport.
@@ -2218,6 +2293,7 @@ export function getOllamaModelOptions(
     ]),
   ];
   const readTags = () => {
+    lastPrepareError = null;
     const tagsOutput = capture(tagsCommand, { ignoreError: true });
     return parseOllamaModelInventory(String(tagsOutput || ""));
   };
@@ -2233,8 +2309,9 @@ export function getOllamaModelOptions(
   // returned a malformed inventory. A valid empty inventory may still use the
   // local CLI fallback below.
   if (tagsParsed === null) {
+    const reasonSuffix = lastPrepareError ? ` Reason: ${lastPrepareError}.` : "";
     throw new Error(
-      `Could not read Ollama models from ${host}:${OLLAMA_PORT} after ${modelDiscoveryRetryDelaysMs.length + 1} attempts. ` +
+      `Could not read Ollama models from ${host}:${OLLAMA_PORT} after ${modelDiscoveryRetryDelaysMs.length + 1} attempts.${reasonSuffix} ` +
         `Verify that Ollama is reachable at http://${host}:${OLLAMA_PORT}, then retry onboarding.`,
     );
   }

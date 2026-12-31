@@ -5,7 +5,9 @@
 
 Direct E2E coverage runs through Vitest.
 
-The Deep Agents Code baseline target owns native conversation preservation across rebuild.
+The Deep Agents Code baseline uses Nemotron 3.5 Super VL for public NVIDIA inference.
+It verifies the installed Nemotron 3 Ultra harness profile without calling Ultra.
+The baseline also checks that native conversations survive rebuild.
 Its existing invalid-credential lifecycle creates a real `dcode` thread containing parenthesized SQL bind markers.
 The installed thread inspector reads that conversation before and after sandbox replacement.
 After `dcode` resumes, the inspector verifies the new user turn in the original thread.
@@ -570,57 +572,34 @@ identities for a release already recorded on the base. Later upgrades must
 retain prior records and revocations. Revoked hashes cannot authorize execution,
 even when retained in a historical record.
 
-The PR author may be a GitHub App bot on this repository. This manifest cannot
-approve itself. A different human with current repository `maintain` or `admin`
-permission must submit an **Approve** PR review. That review also authorizes
-candidate testing. No admission comment or copied commit identifiers are required.
-An outstanding maintainer request for changes blocks admission. Dismissed reviews,
-self-approvals, bot reviews, forks, and closed PRs do not authorize it.
+Candidate validation does not require an approving GitHub review or a maintainer
+permission lookup. The PR must be open, originate in this repository, and target
+`main` or `v0`. The trusted reader checks the captured candidate and base commits
+before and after fetching inert source data. Merge inputs must match the captured
+base and candidate parents. Changed PR identity or unavailable API data fails validation.
 
-Approval can cover a later descendant commit when the consumer's selected source
-files and governing verification policy are unchanged. Unrelated tests or documentation
-can change without renewed test authorization. Installer admission also permits an
-unrelated lockfile synchronization. SDK admission includes its manifests, locks, and
-audit identity; changes to those files require another review.
-The verifier compares the reviewed commit with the candidate and checks trusted-base
-policy changes since their historical common ancestor. Policy changes require
-synchronizing the branch and obtaining another review. An incomplete comparison fails
-closed for that review; another independently verified approval can still cover the inputs.
-An incomplete candidate comparison requires a fresh review. An incomplete trusted-policy
-comparison requires synchronizing the branch and then obtaining a new review.
-The comparison includes renamed paths and file-mode changes.
-The trusted reader rechecks PR identity, review state, and reviewer permissions before
-and after fetching source data. GitHub review dismissal remains effective, including
-any dismissal caused by branch protection. Test authorization does not preserve a
-dismissed merge approval or replace evidence for the latest commit.
-
-The trusted installer checker compares local sources with the approved commit.
+The trusted installer checker compares local sources with the captured commit.
 It then verifies upstream checksum and formula records through the existing
-network-backed hash check. The E2E version selector uses the same admission.
-Registry data already covered by trusted history needs no additional approval.
-The trusted checkout's current revocations and template checks still apply to older candidates.
+network-backed hash check. The E2E version selector uses the same validation.
+Registry data already covered by trusted history uses local validation.
+The trusted checkout's revocations and template checks still apply to older candidates.
 Candidates predating the registry can use only base-trusted records. The API reader
 requires a complete directory listing to establish absence; request failures never mean absence.
 Neither reader executes candidate scripts or grants merge permission.
-Missing permission evidence fails closed.
 
-A `v0` PR needing review-based OpenShell trust requires a branch-aware reader in its captured base.
-The controller executes that base's `tools/e2e/candidate-openshell-version.mts`; deploying the controller alone does not update the reader.
-If the captured base predates that reader, synchronize the PR with a `v0` base containing it and obtain a new review.
-Synchronization changes the merge parents, so an earlier approval cannot establish admission for the updated inputs.
-
+The controller executes the captured base's `tools/e2e/candidate-openshell-version.mts`.
+A PR must consume a base containing this reader to use validation without a review.
 After merge, the verifier reads the registry beside its trusted checkout, never
-from the candidate working directory. Normal branch protection and independent
-review govern that transition. An open PR's temporary admission is not merge authority.
+from the candidate working directory. Normal repository review and branch protection
+still govern merging.
+
 `Security / Candidate Upgrade Admission` refreshes the `check-hash` commit status
-on upstream PR changes and review submission, editing, or dismissal.
-Review events run a signal workflow with `permissions: {}` and no checkout. Its completion
-wakes the default-branch controller, which reads current reviews through GitHub's API.
-The signal provides no approval authority or candidate artifacts.
+on upstream PR changes. Its existing review signal can also request reevaluation;
+the controller does not read reviews or use them as testing authorization.
 When `check-hash` is required, both that status and the native hash check must pass.
-Review events refresh the commit status. Candidate SDK packaging runs only when admission
-succeeds and the PR requires a new SDK archive. Rejected admission produces no candidate
-SDK artifact. If the native hash check failed before approval, rerun that job after approval.
+Candidate SDK packaging runs only after validation succeeds and the PR requires a
+new SDK archive. Artifacts bind the PR number and captured candidate/base commits.
+Official archive integrity, lockfile consistency, and trusted audit policy remain required.
 Admission rejects observed multiple open PRs at the same candidate SHA because `check-hash` is commit-wide.
 The controller scans open PRs across source branches before releasing outputs and again before reporting success.
 Malformed or duplicate results and exhausted pagination bounds cannot establish uniqueness.
@@ -666,7 +645,7 @@ The API credential is limited to trusted preparation and removed before npm runs
 If CI starts before the approved artifact exists, wait for the admission workflow's
 SDK job, then rerun CI. Changed or revoked approval cannot reuse the older artifact.
 
-The protected runtime controller uses candidate approval for source projection as described under [Push and Manual PR E2E](#push-and-manual-pr-e2e).
+The protected runtime controller uses candidate validation for source projection as described under [Push and Manual PR E2E](#push-and-manual-pr-e2e).
 Approval does not permit a new SDK dependency graph on protected E2E hosts, qualify Pi, or pass candidate catalogs to an external operator.
 Those boundaries require their own supported implementation and validation.
 Passing the hash check is not full E2E qualification.
@@ -711,6 +690,13 @@ Unknown or unverifiable-owner diagnostics remain failures. The deterministic cla
 bound are covered by `support/mcp-bridge-reliability.test.ts`. The retry has its own command artifact
 and must succeed idempotently from the verified committed source. Production Hermes add owns reload-transport reconciliation, so
 the E2E boundary does not retry a Hermes mutation after transport loss.
+Deep Agents native discovery may repeat once when the mock reports missing discovery tools and
+OpenShell records a policy-transition connection closure for the same endpoint during that command.
+The fixture must first confirm that neither controlled endpoint received a tool call. Ordinary
+policy denials, unavailable logs, and unknown failures remain failures. Both commands and the log
+probe share the original five-minute deadline. Each attempt retains its command artifacts;
+`mcp-bridge-reliability.ts` writes bounded retry evidence without raw policy logs.
+`support/mcp-bridge-deepagents-policy.test.ts` owns the classifier, reconciliation, and deadline checks.
 The workflow records one publication cohort before its PR producer matrix runs. Failed-job reruns
 reuse that cohort and replace only the stable run-scoped artifact owned by each retried agent.
 Consumers accept one complete cohort from the same run at the current or an earlier attempt. They
@@ -1009,7 +995,7 @@ first exact-name workspace ID, verifies that ID again, and deletes only that ID.
 It does not restore source copying, source installation, the legacy suite selector,
 or scheduled Brev coverage.
 Each push to `main` selects E2E work from the changed files.
-Manual GPU validation must use `gpu-e2e`.
+Manual GPU validation must use `gpu-e2e`, or `gpu-vllm-export` for the two managed vLLM export cases.
 It must not provision a generic Brev VM.
 
 ## Credential-free tests
@@ -1073,24 +1059,28 @@ This preserves the locked dependency versions and avoids npm resolving a new pee
 Both jobs verify that the SDK connection API loads before running tests.
 This keeps the private optional dependency available for SDK-backed commands such as configuration export.
 
-The `network-policy` target also owns live configuration-export evidence for #10938, #11854, and PR #11065.
-After restricted OpenClaw onboarding with two read-only agents, it invokes the candidate `config export` command through the real SDK connection.
-It requires the command to reject the secondary-agent roster without producing a document.
-It then changes the fixture's recorded sandbox fingerprint and again requires export to fail without creating a file.
-The fixture restores the registry in `finally` and removes private export files through its existing cleanup registry.
-This proves that the real SDK connection reaches the fail-closed secondary-agent and identity-drift
-boundaries. It does not qualify successful export or effective-policy preservation. Deterministic
-adapter tests own individual wire shapes and malformed responses, while successful single-agent
-export evidence remains with its owning scenarios. The assertion budget is lowered with the removed
-successful-export checks.
+The `config-export-sandbox-policy` checks run in the `network-policy` target and in the Hermes jobs (`hermes-e2e` and `security-posture-hermes`) for #15308.
+After onboarding, each adds one user-authored REST rule with `policy-add --from-file`.
+The rule allows `GET` on one path to a host-gateway port, for the sandbox's `curl` binary only.
+The check requires that rule to allow its request and deny a `POST` to the same path and a `GET` to another path, and the host server must receive only the allowed request.
+It then runs the candidate `config export` command through the real SDK connection.
+The YAML must carry the rule with the same host, port, binary, and allow rule, and must contain no `filesystem_policy`, `process`, or `landlock`.
+The export report must list each of those three sections as omitted, and the output must contain no credential value.
+When export is expected to refuse (on Podman, with messaging state that it can't verify, or with a credentialed inference route over plain HTTP, such as the mock inference server), the check still proves V0 enforcement and records that export didn't run.
+Unit tests own the refusals for secondary agents (`verify-additional-agents.test.ts`) and identity drift (`verify-export-source.test.ts`).
 
-The `security-posture-hermes` target owns the corresponding live Hermes export evidence for #11286.
-After canonical hosted-inference onboarding, it invokes `config export` through both the `nemoclaw`
-and `nemohermes` launchers and requires the validated documents to have identical specs. It checks
-the Hermes agent type, null managed-image placeholder, hosted route, effective policy, and omission
+The `config-export-inference-hosted-hermes` selector runs the Hermes export checks for #11286 and #15306 in the `security-posture-hermes` target.
+After canonical hosted-inference onboarding and the managed config-drift check, its `hermes-tooling-config-export-live` helper stages a representative Hermes skill (`e2e-export-skill`) and registers a managed MCP bridge via `nemoclaw <sandbox> mcp add bookings --url https://api.githubcopilot.com/mcp --env BOOKINGS_MCP_TOKEN --no-probe`, invokes `config export` through both the `nemoclaw`
+and `nemohermes` launchers without editing the policy, and removes both the bridge (`mcp remove`) and the staged skill before returning. It requires the validated documents to have identical specs and checks
+the Hermes agent type, latest stable release header and its pinned image digest, hosted route, effective policy (dropping migrated `mcp_bridge_bookings`), `spec.integrations.bookings` (`kind: api` with `mcp.rules`), `agent.integrationRefs`, `agent.mcp.servers.bookings`, exported `{ folder: /sandbox/skills }` and `bundled: { enabled: true }` fields, copied `<skills-dir>/e2e-export-skill/SKILL.md` files for both launchers, review/changed report entries, and omission
 of credential values. It then changes the fixture's recorded sandbox fingerprint and requires both
 launchers to fail without publishing a file before restoring the registry. The assertion budget is
 unchanged because this contract replaces a redundant nonempty-log assertion in the same scenario.
+
+The shared successful export phase leaves the release version unset and checks the header and image
+against independently fetched latest stable release pins. The Hermes launcher comparison does the
+same for both launchers. A missing
+or duplicate release header fails validation; a release lookup failure remains an infrastructure failure.
 
 The shared Hermes export fixture checks refusal exit status 2, matching expected category sets,
 a matching field for each active refusal cause, absence of output files, and omission of credential
@@ -1102,28 +1092,46 @@ expected refusal cause, the header, exit status, and absence of output files and
 Both launchers must report the same normalized field/category set. Every finding must identify an
 allowed cause, and the header must match the normalized finding categories.
 The effective-policy refusal is allowed alongside any expected source refusal when its finding is present.
-A pinned-V1 consumer exception still fails validation. Its evidence records the launcher alias,
-pinned revision, operation, and a redacted diagnostic limited to 2,000 characters, while preserving
-any earlier successful launcher result. A diagnostic containing encoded credential material is replaced
-with a fixed non-sensitive message. Support tests cover exceptions from each alias, redaction,
-bounded evidence, private-file cleanup, and parsed-document mismatches.
+For a published export, the fixture reads each integration's `credential.env` and the sandbox's
+`agent.integrationRefs` from both launchers' YAML. Both must match the integrations of the source's
+channels. Support tests cover a match, a caller that expects no channel, a different credential
+variable, and an agent that lists no integration.
 
-The Hermes security catalogue profile installs the checksum-verified pinned V1 `protoc` through
-a first-party action pinned to a reviewed main commit, before candidate checkout and Docker Hub
-authentication. The installer runs from the action directory, not the candidate workspace. The pinned
-consumer compiler finds this binary through `PATH`.
-
-The `hermes-discord` target owns the live messaging refusal boundary for #12987. After Discord
-onboarding, it requires the persisted sandbox state to contain the configured Discord channel, then
-uses the shared Hermes export fixture to run both real CLI launchers. Both must refuse the unsupported
-messaging state without publishing a file or exposing credentials. The E2E support tests cover the
-deterministic refusal selection and category comparison.
+The `hermes-discord` target owns the live messaging export boundary for #12987 and #15389. After
+Discord onboarding, it requires the persisted sandbox state to contain the configured Discord
+channel, then uses the shared Hermes export fixture to run both real CLI launchers. The target
+names Discord as the channel it expects the export to publish. Both launchers must publish a
+document that holds the Discord integration, keeps only the policy endpoints that bind no source
+provider, and names the channel in the export report, and neither may expose a credential. Each
+document must list the `discord` integration in `agent.integrationRefs`, with the credential
+variable that the exporter maps for it. The E2E support tests cover the integration, policy, and report checks with the
+exporter's real output. They also cover the refusal selection and category comparison for a
+messaging plan that cannot be verified.
 The target owns the shared export fixture in the catalogue so fixture changes select this live check.
 The target removes redundant CLI-presence, sandbox-list, and standalone provider-get probes: later
 live commands use both CLIs, read the persisted sandbox entry, and require the named provider to be
 attached before testing its rewrite. Its health check requires Hermes's `"ok"` response before
 continuing because later phases depend on that instance being ready. No live assertion count
 increases.
+
+The `openclaw-skill-cli` target also owns the live skills and managed MCP export boundary for Issue #15306. After
+`nemoclaw skill install` and agent verification on the live OpenClaw sandbox, its shared
+`openclaw-tooling-config-export-live` fixture registers a managed MCP bridge via
+`nemoclaw <sandbox> mcp add bookings --url https://api.githubcopilot.com/mcp --env BOOKINGS_API_KEY --no-probe`,
+runs `nemoclaw config export` without editing the policy, validates the published `v1alpha1` YAML
+(`agent.skills.directories: [{ folder: /sandbox/skills }]`, `duplicates: reject`,
+`spec.integrations.bookings` with `mcp.rules`, `agent.integrationRefs`, `agent.mcp.servers.bookings`,
+and dropped `mcp_bridge_bookings`), the copied `<skills-dir>/<skill>/SKILL.md` file,
+`# review skills.directories` and `# changed` report lines, secret omission, and the agent image
+reference, and removes the bridge with `mcp remove` before returning. Domain
+(`src/lib/domain/config/export-mcp.test.ts`, `src/lib/domain/config/export-skills.test.ts`), action
+(`src/lib/actions/config/observe-export-mcp.test.ts`, `src/lib/actions/config/export-skills.test.ts`),
+CLI integration (`test/cli/config-export-tooling-e2e.test.ts`), and `e2e-support`
+(`test/e2e/support/config-export-tooling-e2e.test.ts`) suites own deterministic MCP and skill mapping,
+duplicate-name refusal, download transfer safety, bundled/disabled/unresolved skill handling, and
+cleanup-failure rejection across OpenClaw and Hermes. The target retires its redundant
+`fs.existsSync(CLI_ENTRYPOINT)` pre-check because subsequent live commands invoke `CLI_ENTRYPOINT`
+directly and package-contract tests own CLI entrypoint presence; no live assertion count increases.
 
 The `ubuntu-repo-cloud-langchain-deepagents-code` target owns live Deep Agents export evidence for
 Issue #11860. Its ordered checks first exercise opt-in observability and thread approval, then restore
@@ -1154,7 +1162,7 @@ On Docker, the fixture compares the registry before and after export. State vali
 sandbox remains ready after the read-only command.
 Registry targets on Podman require the unsupported-runtime refusal and no output file.
 They retain source identity observations, state checks, target-specific checks, and cleanup.
-Successful-export schema, secret, and pinned-consumer checks remain on Docker because v1alpha1 export does not support Podman.
+Successful-export schema, secret, and integration field checks remain on Docker because v1alpha1 export does not support Podman.
 The fixture contract and runtime refusal are covered in `support/e2e-phase-config-export-validation.test.ts`.
 
 The OpenClaw shard of the pinned Docker `mcp-bridge` target also owns Error-state recovery for
@@ -1249,7 +1257,26 @@ The OpenClaw native NVIDIA switch variant starts with the public NVIDIA endpoint
 This exercises fresh creation with the endpoint already present in OpenClaw's bundled policy (#14013), then checks inference, restart, rebuild, provider switching, and cleanup.
 The mock Anthropic switch variant starts with an authenticated OpenAI-compatible fixture.
 The Anthropic variant starts on a native OpenAI-compatible route, then switches to a native Anthropic endpoint.
-Both Anthropic-variant endpoints use public HTTPS quick tunnels from the verified cloudflared package.
+Both Anthropic-variant endpoints require publicly trusted HTTPS.
+The three MCP agent lanes, credential-generation window, and Anthropic switch publish fixtures through
+reviewed cloudflared quick tunnels. Their public URLs use system-trusted HTTPS. For local HTTPS
+origins, cloudflared verifies the fixture CA and certificate hostname; it never disables TLS verification.
+Native POST, SSE, credential, policy-denial, and lifecycle assertions are unchanged.
+The local reusable consumer workflow installs the reviewed cloudflared binary for MCP and the credential-generation window.
+The Anthropic switch uses the standard-profile workflow; its OpenClaw native-custom test resolves the verified binary through the fixture helper.
+Both workflows preserve candidate checkout, SDK and image provenance, and Docker Hub credential guards.
+They do not provision Brev relays or pass forwarding identities or managed-fixture session keys.
+
+Public certificate validation, endpoint boundaries, bounded attempts, 45-second readiness deadlines,
+and product assertions remain required. Explicit registration or readiness HTTP 429 stops setup without
+another registration; other failures retain the three-attempt bound.
+Readiness and fixture-directed curl requests identify themselves as `NemoClaw-E2E-PublicFixture/1.0`.
+Readiness retains a bounded Cloudflare challenge category without logging raw response headers or curl errors.
+The expected origin status and three consecutive successes remain required; an edge challenge never establishes readiness.
+For public HTTPS fixtures, MCP destination, executable, and address-pin denial probes require a CONNECT-level
+proxy 403 with no origin HTTP response. A final HTTP 403 alone can come from the public edge and does not
+establish an OpenShell policy denial. The separate raw OpenShell `allowed_ips` HTTP probe requires curl
+success, an exact HTTP 403, and zero upstream requests.
 Rootless Pasta copies the runner's primary IP into its namespace, so that IP cannot identify the host fixture there.
 The local HTTP hop stays on the runner; host and sandbox probes use the same public endpoint without private-host trust overrides.
 Its mock rejects a missing or incorrect credential, and the existing sandbox request and OpenClaw model run must both succeed.
@@ -1305,7 +1332,7 @@ Its structured reply must report unavailable search and contain no installation-
 This fresh turn must disclose the known disabled-search state without tool activity. Its payload and final visible answer must both satisfy the unavailable-search reply contract. C1 opts into `finalReplyContract: "unavailable-search"`; missing or fabricated `meta.finalAssistantVisibleText` rejects an otherwise successful CLI turn deterministically. Final text cannot override a failed or replay-risk CLI response. C1 rejects every tool call, execution, and result, including generic search, file reads, shell commands, memory access, and unknown tools. This restriction belongs to the unavailable-search evidence check. Direct-fetch hook and tool behavior is covered by the real-distribution integration proof.
 The plugin, agent manifest, and blueprint require OpenClaw 2026.9.2 or newer. Image builds enforce the blueprint minimum and include only the current reviewed runtime pins. Rebuild coverage uses the exact managed image. Historical gateway-upgrade coverage injects a reviewed archive into the frozen old installer; it does not use the current Dockerfiles. Generated configuration grants conversation-hook access only to the NemoClaw plugin. Before gateway startup, the entrypoint also reconciles that grant in restored native configuration, preserving unrelated plugin settings. Both root and non-root startup apply it after offline restoration. Direct OpenClaw commands reconcile the grant without rotating an existing valid gateway token. OpenClaw requires this opt-in for the prompt, turn-admission and completion hooks; without it, prompt filtering and lifecycle cleanup cannot run. The real-distribution proof checks the generated grant against the pinned loader policy before exercising those hooks. The real-distribution proof exercises the OpenClaw 2026.9.2 compatibility minimum, including propagation of the prompt hook’s tool allowlist. The source hook tests own prompt construction and tool denial.
 
-When search is disabled, requests for web research receive an empty per-turn tool allowlist before inference. This keeps discovery and substitute tools out of those requests. Search, research, look-up, find and related discovery requests without a supplied source identify external research, as do provider requests such as “Google” and requests for official installation documentation. A local task or supplied URL does not exempt a separate request for web research. Questions about local work, such as “What files are in the current directory?”, keep their tools without naming a local path. Searches targeting the project, current directory, logs, memory or a supplied URL retain their tools. A local term in the research topic does not identify a local source. Direct URL retrieval also keeps its tools. Words inside a supplied URL do not establish intent to search the web. The real distribution harness verifies prompt-hook propagation and the runtime prompt-policy and filtering contract. The execution hook also blocks search-provider calls and discovery immediately.
+When search is disabled, requests for web research receive an empty per-turn tool allowlist before inference. This keeps discovery and substitute tools out of those requests. Explicit search, research, look-up, and browse requests without a supplied source identify external research, as do provider requests such as “Google”, web-location or outside-repository lookups, live/current queries, and requests for official or published documentation, best practices, search results, CVEs, or security advisories. Operational prompts using general verbs such as “investigate” or “find” without an external signal (for example, “Investigate incident 1234 on cluster X.” or “Find the root cause of the failure in incident 1234.”) retain their tools, while direct search-tool and provider-probe blocking stays active. A local task or supplied URL does not exempt a separate request for web research. Questions about local work, such as “What files are in the current directory?”, keep their tools without naming a local path. Searches targeting the project, current directory, logs, memory or a supplied URL retain their tools. A local term in the research topic does not identify a local source. Direct URL retrieval also keeps its tools. Words inside a supplied URL do not establish intent to search the web. The real distribution harness verifies prompt-hook propagation and the runtime prompt-policy and filtering contract. The execution hook also blocks search-provider calls and discovery immediately.
 
 Identified substitute probes are blocked after a denied search, using run or session identity. Each active turn retains at most three aliases: run ID, session key, and session ID. A matching `agent_end` releases that turn through any unique associated alias. A known run ID takes precedence over shared session aliases; ambiguous session-only cleanup cannot release either active run. The state table reserves ownership for at most 1,024 concurrent turns while search is disabled, including ordinary turns. Completed ordinary turns release their slots immediately.
 Before inference, `before_agent_run` reserves turn ownership and initializes supplied-source scope from its prompt. Prompt construction is read-only, and a tool denial cannot reserve an unadmitted identity. Abandoned prompt builds therefore do not consume turn capacity. At capacity, new turns are refused. Untracked substitute calls remain blocked even after another turn completes, while a new admitted turn can use the freed slot. No global overflow deadline prevents recovery after completion.
@@ -1392,14 +1419,21 @@ The GPU memory-offload assertion also rejects a missing matching process because
 is then `NaN`; a separate process-existence assertion is unnecessary. Authentication denial,
 runtime ownership, Ready state, and cleanup assertions remain unchanged.
 The `gpu-e2e` target also qualifies attached-Ollama and fixed managed-vLLM configuration export on
-native Linux Docker. Each scenario runs the candidate CLI, checks its named service and placeholder `image`,
-rejects credential disclosure, and retains the generated YAML. The existing CUDA, authentication,
-and inference lifecycle scenarios remain separate. The catalogue allows 150 minutes for this target.
+native Linux Docker. Each scenario runs the candidate CLI, checks its named service,
+rejects credential disclosure, and retains the generated YAML.
+The Hermes attached-Ollama scenario onboards Hermes on the host Ollama service and checks that the export
+succeeds with the Hermes harness and reports the context window onboarding recorded, at least 64000 tokens (#15307).
+Unit tests build that startup profile by hand, so only this scenario observes what real Hermes onboarding records.
+The existing CUDA, authentication, and inference lifecycle scenarios remain separate. The catalogue allows 150 minutes for this target.
+Select `targets=gpu-vllm-export` to run only the initial and after-retirement managed vLLM export cases.
+This explicit selector retains the GPU runner, 150-minute target deadline, credentials, assertions, and cleanup.
+It writes evidence under `gpu-e2e/vllm`; its result does not qualify the four Ollama cases.
+Default, changed-file, and `gpu-e2e` selections retain the complete target without adding the focused selection.
 The fixture retries read-only daemon readiness checks on connection refusal or curl
 timeout, for at most 20 reads. It records each attempt and stops on any other failure; model
 preparation, onboarding, and export mutations are not retried.
 Cleanup destroys each sandbox before its inference runtime and removes private output files.
-The attached-Ollama export scenario gives the candidate CLI a private per-test `HOME`. Cleanup
+Each attached-Ollama export scenario gives the candidate CLI a private per-test `HOME`. Cleanup
 removes its sandbox, stops the gateway runtime, and removes the gateway registration before it
 removes that state and the exported YAML.
 Retained workflow jobs are exceptions to the catalogue shape.
@@ -1425,6 +1459,11 @@ A test-only Node preload intercepts only onboarding's optional Brave egress subp
 The OpenShell CLI and installed component paths remain unchanged, so the production component-integrity check reads the real binaries.
 Sandbox creation, provider attachment, the production isolation guard, and the two runtime observations still execute through real OpenShell.
 The fixture verifies that validation ran and the configured Brave probe was intercepted, so disabled search cannot pass as isolation evidence.
+The target then runs `nemoclaw config export` on the same sandbox with stdout output.
+On Docker, the YAML must write Brave as a v1 `kind: api` integration with the Brave endpoint, header, read-write rules, and `BRAVE_API_KEY`.
+The agent must reference it, and OpenClaw must load the Brave plugin from the read-only plugin volume at `/sandbox/plugins`.
+The synthetic key must not appear in the output.
+On Podman, export must refuse.
 Cleanup destroys the sandbox and removes the mock backend, curl wrapper, and preload.
 Backend startup and request-report waits each have a five-second deadline; a failed wait terminates the worker and removes its temporary directory.
 
@@ -1435,14 +1474,25 @@ The coverage disposition is:
 | Former live evidence | Current owner and scope |
 | --- | --- |
 | Successful Brave validation | The local-backend integration test covers successful and failed HTTP validation without an external quota. |
-| Stable export, credential references, profile validation, and safe diagnostics | `src/lib/adapters/config/live-export-source.test.ts` and the config domain tests exercise production export logic with mocked SDK metadata. |
+| Stable export, credential references, profile validation, and safe diagnostics | `src/lib/adapters/config/live-export-source.test.ts` and the config domain tests exercise production export logic with mocked SDK metadata. `brave-search` exports its live sandbox and checks the Brave integration, plugin, and absent key. |
 | OpenClaw search configuration and credential placeholder | `test/generation/generate-openclaw-config-web-search.test.ts` tests generated configuration. |
 | Raw credential rejection and search response verification | `src/lib/onboard/web-search-verify.test.ts` covers the production isolation guard, placeholder requests, results, and failures with mocked sandbox commands. |
 | Disabled-search reuse and retained policy | `src/lib/onboard/openclaw-setup.test.ts` and `policy-resume-selection.test.ts` cover reconciliation and policy selection. |
 | Raw Brave credential isolation in the running agent and fresh login shell | `brave-search` retains both real sandbox observations with a synthetic key. |
 | Sandbox identity, cleanup, and inference/MCP provider credential rewriting | The existing lifecycle, security-posture, and `openshell-credential-generation-window` live targets retain the shared runtime boundaries. |
 | A live Brave result, model-generated search title, and Brave service reachability | Removed from the gate. These depended on third-party availability and quota; mocked coverage does not claim to qualify the live Brave service. |
-| Brave-specific export assertion helper and its self-tests | Removed with the export scenarios. Production export tests remain. |
+| Brave-specific export assertion helper and its self-tests | `braveExportOutcome` reads the export result for `brave-search`; `brave-search-isolation.test.ts` covers its refusal, success, and leaked-key cases. |
+
+### Tavily Search export coverage
+
+The `tavily-search-export-openclaw` and `tavily-search-export-hermes` targets each onboard a real Classic sandbox with a synthetic Tavily credential and run `nemoclaw config export` on it with stdout output.
+`test/e2e/fixtures/tavily-backend.ts` routes onboarding's Tavily key validation to a loopback backend through a test-only curl wrapper, and its Node preload refuses the optional in-sandbox Tavily probe, curl for OpenClaw and Python for Hermes, without sending it.
+The test first requires one authenticated validation request and one refused probe, so a silently disabled provider cannot pass.
+On Docker, the YAML must write Tavily as a v1 `kind: api` integration with `POST /search` and `POST /extract` rules and `TAVILY_API_KEY`, and the agent must reference it.
+The OpenClaw export must also load the Tavily plugin from the read-only plugin volume at `/sandbox/plugins`; the Hermes export needs no plugin.
+The synthetic key must not appear in the output.
+On Podman, export must refuse.
+`test/onboarding/tavily-search-integration.test.ts` runs the production key validation against the loopback backend, and `test/e2e/support/tavily-search-export.test.ts` covers the preload and the export outcome helper.
 
 The common-egress targets retain their live network policy and agent-fetch boundaries.
 They disable optional search explicitly and use the `nvidia-inference` profile.
@@ -2670,9 +2720,9 @@ It does not run GitHub's synthetic merge commit.
 Before candidate execution, the workflow uploads a `nemoclaw-e2e-dispatch-v2` receipt for the trusted manual run.
 The full-main `Release qualification` aggregate does not use this receipt.
 
-When a manual PR selects a new SDK version, trusted preparation uses its current candidate/base approval.
+When a manual PR selects a new SDK version, trusted preparation validates its captured candidate and base commits.
 The archive producer packages the admitted SDK.
-Compilation and runtime preparation recheck approval, checked-out dependency sources, and archive bytes before installation.
+Compilation and runtime preparation recheck PR identity, checked-out dependency sources, and archive bytes before installation.
 For an admitted manual PR revision, SDK consumer steps pass the job’s read-only `GITHUB_TOKEN`
 to the trusted dependency-install helper. The helper uses it for admission preparation and removes it
 before invoking npm. The SDK import probe also runs without the token.
@@ -2823,12 +2873,10 @@ Leave `targets` empty.
 Keep `include_staging_brev_launchable=false`.
 The candidate must contain `ci/protected-managed-image-multiarch-activation-v1.json` and `ci/protected-managed-image-runtime-activation-v1.json`.
 The GPU job reads OpenShell sources from the candidate commit as data, then validates their pins and operational templates.
-When the candidate needs trust absent from the controller's registry, preparation and both verifications recheck the [candidate approval](#candidate-openshell-release-admission).
-The approval must cover the open PR's admitted inputs and governing policy.
-A later descendant commit remains eligible only when those inputs and policy are unchanged.
-If governing policy changes on the base branch, synchronize the PR and obtain another review.
-The approved registry and installer sources must match the candidate's committed files.
-Candidates covered by the controller's registry need no additional approval.
+When the candidate needs trust absent from the controller's registry, preparation and both verifications repeat [candidate validation](#candidate-openshell-release-admission).
+The registry and installer sources must match the candidate's committed files.
+Candidate and base commits must still match the open upstream PR.
+Candidates covered by the controller's registry use local validation.
 For source projection, the job exposes its GitHub token as `GITHUB_TOKEN` only to preparation and both verification steps, with `contents: read` and `pull-requests: read` permissions.
 The token exists in those step environments and is absent from the live qualification environment.
 It projects only the reviewed installer, supervisor and feature-check modules, plus version literals, into the trusted controller checkout.
@@ -2843,7 +2891,7 @@ Its standard-library descriptor-relative operations open each directory with `O_
 Projection, rollback, receipt publication, and restoration share this boundary; replacements recheck the expected source before publication.
 A rejected race retains the recovery receipt for reconciliation after the directory tree is safe again.
 Restoration validates that receipt, the trusted commit, and every destination before writing originals read from the trusted Git commit.
-It needs neither live admission nor the candidate checkout, so revoked approval cannot block cleanup.
+It needs neither live admission nor the candidate checkout, so unavailable API access cannot block cleanup.
 The receipt cannot supply replacement bytes or authorize candidate execution.
 Restoration rejects changed identities, unsafe files, unrelated edits, and bytes that match neither the recorded projection nor the trusted originals.
 If a restoration write fails, completed trusted writes remain in place and the same receipt permits another restoration attempt.
@@ -3035,6 +3083,40 @@ Source tests own receipt validation, endpoint selection, configuration, and
 lifecycle handoffs. The live cases own consumer execution, credential
 substitution, and sandbox isolation.
 
+## Config export E2E
+
+The `config-export-*` selector aliases run existing E2E jobs and reuse their sandbox setup.
+The job entry points remain directly under `live/`.
+The shared export validation helpers live under [`live/config-export/`](live/config-export/).
+
+| Migration feature | Selector or job | Export evidence |
+| --- | --- | --- |
+| Hosted inference | `config-export-inference-hosted-hermes` and the typed E2E targets | OpenAI-compatible hosted route YAML and Hermes launcher parity |
+| Native OpenRouter | `hosted-inference-openrouter` (TC-INF-07 and TC-INF-07H) | OpenClaw and Hermes route YAML with the OpenRouter endpoint, model, and credential reference |
+| Native NVIDIA Endpoints | `hermes-inference-switch` | OpenClaw and Hermes route YAML with the NVIDIA Endpoints URL, model, and `NVIDIA_INFERENCE_API_KEY` reference |
+| Local inference | `config-export-inference-local` | Attached Ollama and managed vLLM YAML |
+| Messaging | `config-export-messaging` | Hermes Discord export published by both launchers |
+| Sandbox policies | `config-export-sandbox-policy` and the registry and Hermes jobs | An authored REST rule enforced in V0 and carried in the exported YAML, with the image policy sections omitted and reported, plus the base policy in the exported YAML |
+| v1 validation | [Typed E2E targets](live/registry-targets.test.ts) | Required v1 parsing on Docker, export refusal on Podman, and evidence for targets that produce no sandbox |
+
+The local inference, Hermes, messaging, and policy selectors reuse the `gpu-e2e`,
+`security-posture-hermes`, `hermes-discord`, and `network-policy` jobs.
+The typed jobs retain `config-export-evidence.v1.json` and the validated YAML on success.
+
+[`config-export-inference-hosted.ts`](live/config-export/config-export-inference-hosted.ts) checks a
+native hosted route after onboarding. It runs the installed Classic export, parses the unedited YAML
+with the export contract, and requires one primary route that selects the
+named hosted provider with the expected endpoint, model, and credential reference. The YAML must not
+contain a managed service or the credential value. Every case exports before any rebuild or route
+change. In E2E run 51124671804, export refused both OpenRouter sandboxes after their rebuild because
+their managed startup profile no longer matched the one v1 export supports; the cause is not yet
+known. TC-INF-07 and TC-INF-07H export their `NEMOCLAW_PROVIDER=openrouter` sandbox before their
+rebuild checks. The OpenClaw and
+Hermes NVIDIA Endpoints cases each onboard a separate `NEMOCLAW_PROVIDER=build` sandbox and run only
+in the native NVIDIA variant of `hermes-inference-switch`. The OpenClaw case selects text-only input
+because export refuses image input. Onboarding needs the provider key to verify the route; the
+export check reads only the credential env name.
+
 ## Fixed hosted provider qualification
 
 `live/inference-routing-provider-smoke.test.ts` owns the credential-backed OpenRouter smoke.
@@ -3136,5 +3218,5 @@ Discord schema defaults and nonsecret generated environment lines are covered
 by `test/generation/generate-hermes-config.test.ts`. Registry persistence is
 covered by `test/state/registry.test.ts` and onboarding messaging tests. The
 live target retains runtime credential isolation, policy denial, native
-Discord transport, config-export refusal, and cleanup. The native switch
+Discord transport, the published config export, and cleanup. The native switch
 target owns post-rebuild inference and retained Discord settings.

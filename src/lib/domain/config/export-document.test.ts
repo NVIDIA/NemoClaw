@@ -1,13 +1,54 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import YAML from "yaml";
 import {
   parseNemoClawConfigDocumentName,
   parseNemoClawConfigDocumentUid,
 } from "../../config/model";
-import { buildExportConfig, V1_IMAGE_REF_PLACEHOLDER } from "./export-document";
+import {
+  buildExportConfig as buildDocument,
+  exportedExplicitPolicy,
+  SEARCH_API_DEFINITIONS,
+  V1_IMAGE_REF_PLACEHOLDER,
+} from "./export-document";
 import type { VerifiedExportSource } from "./export-evidence";
+import { exportMessaging } from "./export-messaging-document";
+
+/** Build the document with the source's own channel mapping, as the export action does. */
+function buildExportConfig(
+  source: VerifiedExportSource,
+  identity: Parameters<typeof buildDocument>[1],
+) {
+  return buildDocument(source, identity, exportMessaging(source));
+}
+
+interface ShippedSearchProfile {
+  credentials: { env_vars: string[]; auth_style: string; header_name: string }[];
+  endpoints: {
+    host: string;
+    port: number;
+    access?: string;
+    rules?: { allow: { method: string; path: string } }[];
+  }[];
+}
+
+function shippedSearchProfile(id: string): ShippedSearchProfile {
+  return YAML.parse(
+    readFileSync(
+      new URL(`../../../../nemoclaw-blueprint/provider-profiles/${id}.yaml`, import.meta.url),
+      "utf8",
+    ),
+  ) as ShippedSearchProfile;
+}
+
+/** OpenShell's REST access presets (`AccessPreset::methods`), which apply to every path. */
+const ACCESS_PRESET_METHODS: Record<string, string[]> = {
+  "read-only": ["GET", "HEAD", "OPTIONS"],
+  "read-write": ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"],
+};
 
 const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const firstUid = parseNemoClawConfigDocumentUid("018f47e2-9d93-7d15-9c41-3ecf70b2550f");
@@ -129,6 +170,23 @@ describe("export config builder", () => {
     expect(original).toEqual(before);
   });
 
+  // OpenShell rejects two endpoints of one entry for one host and port with different settings.
+  it("leaves out a channel's endpoint when the entry keeps one for the same host, port, and path", () => {
+    const kept = {
+      host: "login.botframework.com",
+      port: 443,
+      request_body_credential_rewrite: true,
+    };
+    const added = { host: "login.microsoftonline.com", port: 443, path: "/tenant/**" };
+    const exported = exportedExplicitPolicy(
+      { network_policies: { teams: { endpoints: [kept] } } },
+      new Set(),
+      new Map([["teams", [added, { host: "login.botframework.com", port: 443 }]]]),
+    );
+
+    expect(exported.network_policies).toEqual({ teams: { endpoints: [kept, added] } });
+  });
+
   it.each(["openclaw", "hermes"] as const)(
     "emits one singular %s agent for the v1alpha1 consumer (#12131)",
     (agent) => {
@@ -155,11 +213,6 @@ describe("export config builder", () => {
       kind: "NemoClawConfig",
       metadata: { name: "work-agents", uid: firstUid },
       spec: {
-        gateway: {
-          management: "managed",
-          runtime: { provider: "docker" },
-          endpoint: "http://127.0.0.1:8080",
-        },
         inferenceProviders: {
           "hosted-openai-api": {
             provider: "openai",
@@ -197,7 +250,19 @@ describe("export config builder", () => {
     expect(result.spec.sandboxes.alpha).not.toHaveProperty("name");
   });
 
-  it("emits a verified Brave integration without another inference provider (#10904)", () => {
+  it("selects the managed Docker target with the source gateway port (#14696)", () => {
+    const result = buildExportConfig(
+      { ...source, gateway: { ...source.gateway, port: 18_081 } },
+      { documentName: alphaDocumentName, documentUid: firstUid },
+    );
+
+    expect(result.spec.gateway).toEqual({
+      management: "managed",
+      target: { docker: { port: 18_081 } },
+    });
+  });
+
+  it("emits Brave as an api integration that keeps v0's read-write access (#15388)", () => {
     const webSearch = {
       provider: "brave",
       agentRefs: ["primary"],
@@ -212,9 +277,16 @@ describe("export config builder", () => {
     );
     expect(document.spec.integrations).toEqual({
       "brave-search": {
-        kind: "webSearch",
-        provider: "brave",
+        kind: "api",
+        endpoints: ["https://api.search.brave.com"],
         credential: { env: "BRAVE_API_KEY" },
+        sandboxEnv: "BRAVE_API_KEY",
+        authStyle: "header",
+        headerName: "X-Subscription-Token",
+        // OpenShell's read-write preset on every path; DELETE stays denied.
+        rules: ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"].map((method) => ({
+          allow: { method, path: "/**" },
+        })),
       },
     });
     const sandbox = document.spec.sandboxes.alpha!;
@@ -228,7 +300,7 @@ describe("export config builder", () => {
   });
 
   it.each(["openclaw", "hermes"] as const)(
-    "emits a Tavily integration granted only to the exported %s agent (#12138)",
+    "emits a Tavily api integration granted only to the exported %s agent (#12138, #15388)",
     (agent) => {
       const document = buildExportConfig(
         {
@@ -248,9 +320,14 @@ describe("export config builder", () => {
       expect(sandbox).not.toHaveProperty("integrations");
       expect(document.spec.integrations).toEqual({
         "tavily-search": {
-          kind: "webSearch",
-          provider: "tavily",
+          kind: "api",
+          endpoints: ["https://api.tavily.com"],
           credential: { env: "TAVILY_API_KEY" },
+          sandboxEnv: "TAVILY_API_KEY",
+          rules: [
+            { allow: { method: "POST", path: "/search" } },
+            { allow: { method: "POST", path: "/extract" } },
+          ],
         },
       });
       expect(sandbox.agent.integrationRefs).toEqual(["tavily-search"]);
@@ -264,6 +341,109 @@ describe("export config builder", () => {
       );
     },
   );
+
+  it.each(["brave", "tavily"] as const)(
+    "loads OpenClaw's %s plugin from a mounted volume the gateway allows (#15388)",
+    (provider) => {
+      const searchSource = {
+        ...source,
+        webSearch: {
+          provider,
+          agentRefs: ["primary"],
+          credential: { env: provider === "brave" ? "BRAVE_API_KEY" : "TAVILY_API_KEY" },
+        },
+      } as const;
+      const document = buildExportConfig(searchSource, {
+        documentName: alphaDocumentName,
+        documentUid: firstUid,
+      });
+      const sandbox = document.spec.sandboxes.alpha!;
+      expect(sandbox.driverConfig).toEqual({
+        docker: {
+          mounts: [
+            {
+              type: "volume",
+              source: `openclaw-plugins-${firstUid}`,
+              target: "/sandbox/plugins",
+              read_only: true,
+            },
+          ],
+        },
+      });
+      // OpenShell admits a volume for one workspace, so another deployment needs its own volume.
+      expect(
+        buildExportConfig(searchSource, { documentName: alphaDocumentName, documentUid: secondUid })
+          .spec.sandboxes.alpha!.driverConfig,
+      ).toMatchObject({ docker: { mounts: [{ source: `openclaw-plugins-${secondUid}` }] } });
+      expect(sandbox.harness.settings).toEqual({
+        plugins: {
+          external: {
+            paths: [`/sandbox/plugins/${provider}`],
+            entries: { [provider]: { enabled: true } },
+          },
+        },
+      });
+      expect(document.spec.gateway.config).toEqual({
+        "openshell.drivers.docker": { allow_driver_config: true },
+      });
+    },
+  );
+
+  it.each([
+    ["brave", "brave"],
+    ["tavily", "tavily"],
+    ["tavily", "tavily-hermes-v1"],
+  ] as const)(
+    "keeps the endpoint, key placement, and allowed requests of v0's %s profile %s (#15388)",
+    (provider, profileId) => {
+      const profile = shippedSearchProfile(profileId);
+      const definition = SEARCH_API_DEFINITIONS[provider];
+      expect(profile.credentials).toHaveLength(1);
+      expect(profile.endpoints).toHaveLength(1);
+      const credential = profile.credentials[0]!;
+      const endpoint = profile.endpoints[0]!;
+      expect(endpoint.port).toBe(443);
+      expect(definition.endpoints).toEqual([`https://${endpoint.host}`]);
+      expect(credential.env_vars).toEqual([definition.sandboxEnv]);
+      expect("authStyle" in definition ? definition.authStyle : "bearer").toBe(
+        credential.auth_style,
+      );
+      expect(
+        ("headerName" in definition ? definition.headerName : "authorization").toLowerCase(),
+      ).toBe(credential.header_name);
+      const allowed =
+        endpoint.rules ??
+        ACCESS_PRESET_METHODS[endpoint.access ?? ""]!.map((method) => ({
+          allow: { method, path: "/**" },
+        }));
+      expect(definition.rules).toEqual(allowed);
+    },
+  );
+
+  it.each([
+    {
+      name: "Hermes search",
+      changes: {
+        agent: "hermes",
+        interfaces: undefined,
+        webSearch: {
+          provider: "tavily",
+          agentRefs: ["primary"],
+          credential: { env: "TAVILY_API_KEY" },
+        },
+      },
+    },
+    { name: "an OpenClaw export without search", changes: {} },
+  ] as const)("adds no plugin, mount, or gateway setting for $name (#15388)", ({ changes }) => {
+    const document = buildExportConfig(
+      { ...source, ...changes },
+      { documentName: alphaDocumentName, documentUid: firstUid },
+    );
+    const sandbox = document.spec.sandboxes.alpha!;
+    expect(sandbox).not.toHaveProperty("driverConfig");
+    expect(sandbox.harness.settings?.plugins).toBeUndefined();
+    expect(document.spec.gateway).not.toHaveProperty("config");
+  });
 
   it("uses the supplied identity and keeps derived references deterministic (#10938)", () => {
     const first = buildExportConfig(source, {

@@ -17,7 +17,7 @@ import { MANAGED_TAR_VERSION } from "./managed-tar8.mts";
 
 type Edit = readonly [string, string];
 const MARKER = "// nemoclaw: validate complete archive before node-tar\n";
-const TAR8_MARKER = "// nemoclaw: tar 8.1.0 API migration\n";
+const TAR8_MARKER = "// nemoclaw: tar 8.1.6 API migration\n";
 const PACOTE_EXTRACT = `  async extract (dest) {
     await this.#mkdir(dest)
     return this.tarballStream((tarball) => this.#extract(dest, tarball))
@@ -79,6 +79,30 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
         "const tar = require('tar')\nconst { stageArchiveStream, withArchiveCleanup } = require('../../../lib/nemoclaw-archive.mjs')",
       ],
       [PACOTE_EXTRACT, GUARDED_EXTRACT],
+    ],
+  },
+  {
+    file: "node_modules/libnpmdiff/lib/index.js",
+    sha256: "8762e2f0ad5d12e9e0cd2f9d00a3e93451a1f27b38d1b8e72848126c7018fabd",
+    edits: [
+      [
+        "const diff = async (specs, opts = {}) => {",
+        `const finishArchiveReads = async reads => {
+  const results = await Promise.allSettled(reads.map(async read => read()))
+  const failure = results.find(result => result.status === 'rejected')
+  if (failure) throw failure.reason
+  return results.map(result => result.value)
+}
+
+const diff = async (specs, opts = {}) => {`,
+      ],
+      [
+        "await Promise.all(specs.map(spec => pacote.manifest(spec, {",
+        "await finishArchiveReads(specs.map(spec => () => pacote.manifest(spec, {",
+      ],
+      ["= await Promise.all([", "= await finishArchiveReads(["],
+      ["    getTarball(aManifest, opts),", "    () => getTarball(aManifest, opts),"],
+      ["    getTarball(bManifest, opts),", "    () => getTarball(bManifest, opts),"],
     ],
   },
   {

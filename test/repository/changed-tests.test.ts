@@ -8,7 +8,12 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { terminateFixtureChild } from "../support/process-liveness.ts";
-import { changedInputs, relatedArguments, sourceProjects } from "../../scripts/tests/changed.mts";
+import {
+  changedInputReport,
+  changedInputs,
+  relatedArguments,
+  sourceProjects,
+} from "../../scripts/tests/changed.mts";
 
 const roots: string[] = [];
 function directory() {
@@ -21,6 +26,29 @@ afterEach(() => {
 });
 
 describe("changed-test selection", () => {
+  it("does not select a skipped harness for managed npm command proof changes", () => {
+    expect(relatedArguments(["test/helpers/managed-npm-command-proof.mts"])).not.toContain(
+      "test/agents/openclaw/openclaw-real-patched-dist-harness.test.ts",
+    );
+  });
+
+  it("reports separate image qualification for managed npm command proof changes", () => {
+    const file = "test/helpers/managed-npm-command-proof.mts";
+    expect(changedInputReport([file])).toMatchObject({
+      changedInputs: [file],
+      mappedTests: [],
+      separateQualificationRequired: [
+        {
+          input: file,
+          workflow: ".github/workflows/managed-images.yaml",
+          reason: expect.stringContaining("default Vitest does not run it"),
+        },
+      ],
+    });
+    expect(changedInputReport(["notes.md"]).separateQualificationRequired).toEqual([]);
+    expect(changedInputReport([]).separateQualificationRequired).toEqual([]);
+  });
+
   it("selects existing integration contracts for dependency locks and patch inputs", () => {
     const args = relatedArguments([
       "agents/langchain-deepagents-code/requirements.lock",

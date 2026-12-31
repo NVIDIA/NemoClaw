@@ -12,7 +12,7 @@ export const MCP_DEV_TRUSTED_NODE_SETUP_CONTENT_SHA256 =
 export const MCP_DEV_TRUSTED_PREFIX_CONTENT_SHA256 =
   "2dae1a8d1e6f405bf0100571da80f300f5317ea622cd2c45cc0d4df85a31bb63";
 export const MCP_DEV_POST_INSTALL_TRANSITION_CONTENT_SHA256 =
-  "7ba928d7ab6ea23f2a025a84eab5b2bda869ad18c8fe764c2457f74b36b2c5f5";
+  "8ff3519d384ab52bda237aa09e2d0d7868d83cf7b0ad362cc73ddd10f2f4cd95";
 
 export function contentSha256(value: unknown): string {
   return createHash("sha256")

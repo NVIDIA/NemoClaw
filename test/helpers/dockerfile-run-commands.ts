@@ -293,6 +293,7 @@ export function requireReviewedDockerfileRunCommands(
       "node /scripts/patch-bundled-npm-brace-expansion.mts",
       "node /scripts/lib/patch-bundled-npm-ip-address.mts",
       "node /scripts/lib/patch-bundled-npm-undici.mts",
+      "node /scripts/lib/patch-bundled-npm-promzard.mts",
     ].map(
       (repair) =>
         `${repair} --npm-root /usr/local/lib/node_modules/npm${repair.endsWith("patch-bundled-npm-tar.mts") ? " --managed" : ""}`,

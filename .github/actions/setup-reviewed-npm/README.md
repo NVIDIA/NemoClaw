@@ -6,7 +6,7 @@
 The installer authenticates the official npm archive with the committed SHA-512
 and SHA-256 in `ci/reviewed-npm-audit.json`. Before changing global npm, Linux setup
 validates that archive with the POSIX validator and its interpreter. It then replaces npm's bundled
-tar with the reviewed tar 8.1.0 and applies the existing managed caller migration.
+tar with the reviewed tar 8.1.6 and applies the existing managed caller migration.
 Setup fails if replacement, source verification, or migration fails. Callers must
 stop on that failure before running dependency commands. Setup removes its download
 directory on either outcome; a failed migration does not roll back global npm.

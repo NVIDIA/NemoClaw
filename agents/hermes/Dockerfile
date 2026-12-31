@@ -6,7 +6,7 @@
 # Layers PR-specific code (plugin, config, startup script) on top of the
 # pre-built Hermes base image. Mirrors the OpenClaw Dockerfile structure.
 
-ARG BASE_IMAGE=ghcr.io/nvidia/nemoclaw/hermes-sandbox-base@sha256:9d47398a6a126b894225d587d44bd607c628ead28a835ee478c33cea3f0973cd
+ARG BASE_IMAGE=ghcr.io/nvidia/nemoclaw/hermes-sandbox-base@sha256:3e47d75b0aec81d9babf6518e126f393dc729b22c0395423455f8d8c197da893
 ARG NEMOCLAW_CORPORATE_CA_B64=
 ARG NEMOCLAW_MANAGED_IMAGE_CAPABILITY_UNION=0
 # BuildKit supplies this automatic platform argument. The Portable staged
@@ -50,11 +50,11 @@ COPY agents/hermes/managed-startup-image-runtime.bundle /out/managed-startup-ima
 FROM scratch AS hermes-npm-patch-payload
 
 COPY --from=reviewed-npm-archive /npm-12.0.2.tgz /scripts/npm-12.0.2.tgz
-ADD --checksum=sha256:025f45c1ad5cffea5a1a45a95d04212848d57f6e1b7ff49440238acb1f77d7ba https://registry.npmjs.org/tar/-/tar-8.1.0.tgz /scripts/nemoclaw-bundled-npm-tar.tgz
+ADD --checksum=sha256:684f44082b4f9d2b49298816dcbc6440a26acf7fbe7bead5c47ae0b780023c1d https://registry.npmjs.org/tar/-/tar-8.1.6.tgz /scripts/nemoclaw-bundled-npm-tar.tgz
 COPY scripts/lib/reviewed-npm-archive.mts /scripts/lib/reviewed-npm-archive.mts
 COPY scripts/lib/bundled-npm-package.mts /scripts/lib/bundled-npm-package.mts
 COPY scripts/patch-bundled-npm-brace-expansion.mts /scripts/patch-bundled-npm-brace-expansion.mts
-COPY scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/patch-bundled-npm-undici.mts /scripts/lib/
+COPY scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/patch-bundled-npm-undici.mts scripts/lib/patch-bundled-npm-promzard.mts /scripts/lib/
 COPY scripts/lib/patch-npm-archive-ingress.mts scripts/lib/npm-tar8-migration.mts scripts/lib/managed-tar8.mts scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py /scripts/lib/
 COPY scripts/patch-bundled-npm-tar.mts /scripts/patch-bundled-npm-tar.mts
 COPY scripts/lib/reviewed-npm-audit.mts /scripts/lib/reviewed-npm-audit.mts
@@ -78,7 +78,7 @@ COPY agents/hermes/plugin/__init__.py agents/hermes/plugin/plugin.yaml agents/he
 COPY src/lib/messaging/channels/googlechat/runtime/hermes-adapter.py /opt/nemoclaw-hermes-plugin/googlechat_adapter.py
 COPY agents/hermes/generate-config.ts agents/hermes/check-native-credentials.ts /opt/nemoclaw-hermes-config/
 COPY agents/hermes/config/ /opt/nemoclaw-hermes-config/config/
-COPY agents/hermes/image-build-probes.py agents/hermes/finalize-image-layout.sh /opt/nemoclaw-hermes-config/
+COPY agents/hermes/image-build-probes.py agents/hermes/finalize-image-layout.sh agents/hermes/patch-onboarding-state.py /opt/nemoclaw-hermes-config/
 COPY agents/hermes/qualify-switchyard-judge.py /opt/nemoclaw-hermes-config/qualify-switchyard-judge.py
 COPY agents/hermes/switchyard-preflight.py agents/hermes/install-switchyard.py /opt/nemoclaw-hermes-config/
 COPY agents/hermes/a2a-neutral.patch agents/hermes/patch-gateway-runtime-metadata.py /opt/nemoclaw-hermes-config/
@@ -91,6 +91,7 @@ COPY agents/hermes/patch-cron-restore-drain.py /opt/nemoclaw-hermes-config/patch
 COPY agents/hermes/patch-auxiliary-token-limit.py /opt/nemoclaw-hermes-config/patch-auxiliary-token-limit.py
 COPY agents/hermes/patch-session-list-preview.py /opt/nemoclaw-hermes-config/patch-session-list-preview.py
 COPY agents/hermes/patch-agent-home.py /opt/nemoclaw-hermes-config/patch-agent-home.py
+COPY agents/hermes/patch-dashboard-action-polling.py agents/hermes/dashboard-restart-observer.ts agents/hermes/dashboard-restart-observer.bundle /opt/nemoclaw-hermes-config/
 COPY agents/hermes/patch-profile-policy-defaults.py /opt/nemoclaw-hermes-config/patch-profile-policy-defaults.py
 COPY agents/hermes/managed_policy.py /opt/nemoclaw-hermes-config/managed_policy.py
 COPY agents/hermes/host/managed-tool-gateway-matrix.json /opt/nemoclaw-hermes-config/managed-tool-gateway-matrix.json
@@ -128,6 +129,7 @@ COPY agents/hermes/patch-discord-recovery-permissions.py /usr/local/lib/nemoclaw
 COPY agents/hermes/managed_policy.py /usr/local/lib/nemoclaw/managed_policy.py
 COPY agents/hermes/patch-langfuse-credentials.mts /usr/local/lib/nemoclaw/patch-hermes-langfuse-credentials.mts
 COPY agents/hermes/runtime-config-guard.py /usr/local/lib/nemoclaw/hermes-runtime-config-guard.py
+COPY agents/hermes/snapshot-maintenance.py /usr/local/lib/nemoclaw/hermes-snapshot-maintenance.py
 COPY agents/hermes/migrate-dashboard-state.py /usr/local/lib/nemoclaw/migrate-hermes-dashboard-state.py
 COPY agents/hermes/finalize-tirith-marker.py /usr/local/lib/nemoclaw/finalize-tirith-marker.py
 COPY agents/hermes/mcp-config-transaction.py /usr/local/lib/nemoclaw/hermes-mcp-config-transaction.py
@@ -322,6 +324,13 @@ RUN if [ -f /usr/local/share/nemoclaw/corporate-ca.pem ]; then \
     node /scripts/lib/patch-bundled-npm-undici.mts \
       --npm-root /usr/local/lib/node_modules/npm
 # hadolint ignore=DL3059
+RUN if [ -f /usr/local/share/nemoclaw/corporate-ca.pem ]; then \
+      export CURL_CA_BUNDLE=/usr/local/share/nemoclaw/corporate-ca.pem; \
+      export NODE_EXTRA_CA_CERTS=/usr/local/share/nemoclaw/corporate-ca.pem; \
+    fi; \
+    node /scripts/lib/patch-bundled-npm-promzard.mts \
+      --npm-root /usr/local/lib/node_modules/npm
+# hadolint ignore=DL3059
 RUN node /scripts/lib/patch-npm-archive-ingress.mts /usr/local/lib/node_modules/npm
 
 # Published base images can lag Dockerfile.base while local feature branches
@@ -413,7 +422,7 @@ COPY --from=hermes-agent-payload / /
 # published base can carry the expected Hermes version while omitting either
 # optional dependency group. This is a build-time package/import guard; live
 # protocol behavior remains a separate E2E concern.
-ARG NEMOCLAW_HERMES_IMAGE_BUILD_PROBES_SHA256=ceae2679bbf37895c00f6878e7fec4ec41324af05621152c25a342fcd4c64441
+ARG NEMOCLAW_HERMES_IMAGE_BUILD_PROBES_SHA256=048f813b305ffed8f45fabc6238be971546112e1458d2c7f185ddf7bb39b0a33
 # hadolint ignore=DL3059,DL4006
 RUN printf '%s  %s\n' \
         "$NEMOCLAW_HERMES_IMAGE_BUILD_PROBES_SHA256" /opt/nemoclaw-hermes-config/image-build-probes.py \
@@ -440,7 +449,7 @@ RUN find /opt/nemoclaw-hermes-config -type d -exec chmod 755 {} + \
         /ci/reviewed-npm-audit.json \
     && chmod -R a+rX /src/lib/messaging
 
-ARG NEMOCLAW_HERMES_IMAGE_BUILD_PROBES_SHA256=ceae2679bbf37895c00f6878e7fec4ec41324af05621152c25a342fcd4c64441
+ARG NEMOCLAW_HERMES_IMAGE_BUILD_PROBES_SHA256=048f813b305ffed8f45fabc6238be971546112e1458d2c7f185ddf7bb39b0a33
 
 # hadolint ignore=DL3067
 COPY --from=hermes-runtime-payload / /
@@ -514,6 +523,8 @@ RUN chmod -R a+rX /opt/nemoclaw-blueprint/
 RUN chmod 755 /usr/local/bin/nemoclaw-start /usr/local/bin/nemoclaw-managed-startup-hold /usr/local/lib/nemoclaw/sandbox-init.sh /usr/local/lib/nemoclaw/validate-hermes-env-secret-boundary.py /usr/local/lib/nemoclaw/patch-hermes-sqlite-temp-store.py /usr/local/lib/nemoclaw/patch-hermes-discord-recovery-permissions.py /usr/local/lib/nemoclaw/hermes-runtime-config-guard.py /usr/local/lib/nemoclaw/migrate-hermes-dashboard-state.py /usr/local/lib/nemoclaw/finalize-tirith-marker.py /usr/local/lib/nemoclaw/hermes-mcp-config-transaction.py \
     && chown root:root /usr/local/lib/nemoclaw/hermes-cron-restore-control.py /usr/local/lib/nemoclaw/openshell-child-visible-credentials.v0.0.116.json \
     && chmod 700 /usr/local/lib/nemoclaw/hermes-cron-restore-control.py \
+    && chown root:root /usr/local/lib/nemoclaw/hermes-snapshot-maintenance.py \
+    && chmod 444 /usr/local/lib/nemoclaw/hermes-snapshot-maintenance.py \
     && chmod 444 /usr/local/lib/nemoclaw/corporate-ca-runtime.sh /usr/local/lib/nemoclaw/entrypoint-env-wrapper.sh /usr/local/lib/nemoclaw/managed_policy.py \
     && chmod 444 /usr/local/lib/nemoclaw/patch-hermes-langfuse-credentials.mts \
     && chmod 444 /usr/local/lib/nemoclaw/openshell-child-visible-credentials.v0.0.116.json \
@@ -827,7 +838,7 @@ RUN node \
 # file has to also rewrite the Dockerfile-committed hash, which reviewers gate).
 # Regenerate with `sha256sum agents/hermes/{hermes-wrapper.py,hermes-cli-adapter-v1.json,validate-cli-adapter.py,validate-env-secret-boundary.py,finalize-tirith-marker.py,cron-restore-control.py}`.
 ARG NEMOCLAW_HERMES_CLI_ADAPTER_SHA256=d892e57585485880e41c9bd0afe5b851e131997ab6ac86956a58db0704147781
-ARG NEMOCLAW_HERMES_WRAPPER_SHA256=ca37193cfa1fd972f64db1e3feb77a0b605e2dec507ee8414310ce002aba6985
+ARG NEMOCLAW_HERMES_WRAPPER_SHA256=89cc016caf8a0a243414e858f73f16bd67aa7d34b9badfef4a93e4f06019422c
 ARG NEMOCLAW_HERMES_CLI_ADAPTER_VALIDATOR_SHA256=5205a5446d0a509c5bc60f77fd97ec579449c2c7291dcc2878a788f25f078d6f
 ARG NEMOCLAW_HERMES_VALIDATOR_SHA256=8a034b4ecd32b69487d7524200c59446cf8df40a19e92b064d81f052dd8a51c4
 ARG NEMOCLAW_HERMES_TIRITH_FINALIZER_SHA256=a1e6b1c53ab297569abb87c29d15c294d729e46005bfd022136b4c447a791819
@@ -993,8 +1004,31 @@ RUN if [ "$NEMOCLAW_MANAGED_IMAGE_CAPABILITY_UNION" = "1" ]; then \
         "from importlib.metadata import version; expected = {'aiohttp': '3.14.3', 'cryptography': '50.0.0'}; actual = {name: version(name) for name in expected}; assert actual == expected, actual" \
     && rm -rf /opt/nemoclaw-hermes-teams-wheels
 
+# Patch inherited dashboard assets after provisioning, without frontend build dependencies.
+ARG NEMOCLAW_HERMES_DASHBOARD_POLLING_PATCHER_SHA256=0414ca3ced6930ff99dca3c1533e542475b1408617e01057dde600f69a3d323b
+ARG NEMOCLAW_HERMES_RESTART_OBSERVER_SOURCE_SHA256=2b0d14a78187a1569430246f75e18085c4de091bb242b4dd920f5ff83acfcd24
+ARG NEMOCLAW_HERMES_RESTART_OBSERVER_BUNDLE_SHA256=2d9fcfcf50b32ea6cb426ef112494503baa1d5676fdfe19a7302ca7c466eb404
+# hadolint ignore=DL4006,DL3059
+RUN printf '%s  %s\n' \
+        "$NEMOCLAW_HERMES_DASHBOARD_POLLING_PATCHER_SHA256" /opt/nemoclaw-hermes-config/patch-dashboard-action-polling.py \
+        "$NEMOCLAW_HERMES_RESTART_OBSERVER_SOURCE_SHA256" /opt/nemoclaw-hermes-config/dashboard-restart-observer.ts \
+        "$NEMOCLAW_HERMES_RESTART_OBSERVER_BUNDLE_SHA256" /opt/nemoclaw-hermes-config/dashboard-restart-observer.bundle \
+    | sha256sum -c - \
+    && /usr/bin/python3 -I /opt/nemoclaw-hermes-config/patch-dashboard-action-polling.py \
+    && rm /opt/nemoclaw-hermes-config/patch-dashboard-action-polling.py \
+        /opt/nemoclaw-hermes-config/dashboard-restart-observer.ts \
+        /opt/nemoclaw-hermes-config/dashboard-restart-observer.bundle
+
 WORKDIR /sandbox
+# Native first-touch hints must not mutate fresh or retained managed config.
+ARG NEMOCLAW_HERMES_ONBOARDING_STATE_PATCHER_SHA256=78a6f5fcc0af1ec2a3fb8d850fbb0e87944d7df9933d9e22abfc440772240769
+# hadolint ignore=DL4006
 RUN test "$(id -u sandbox):$(id -g sandbox):$(pwd)" = "998:999:/sandbox" \
+    && printf '%s  %s\n' \
+        "$NEMOCLAW_HERMES_ONBOARDING_STATE_PATCHER_SHA256" /opt/nemoclaw-hermes-config/patch-onboarding-state.py \
+    | sha256sum -c - \
+    && /usr/bin/python3 -I /opt/nemoclaw-hermes-config/patch-onboarding-state.py \
+    && rm /opt/nemoclaw-hermes-config/patch-onboarding-state.py \
     && rm -rf /sandbox/.cache
 # hadolint ignore=DL3066
 USER sandbox
@@ -1013,6 +1047,8 @@ RUN mkdir -p /sandbox/.nemoclaw/blueprints/0.1.0 \
 # code injection via build-arg interpolation (same concern as OpenClaw C-2).
 RUN /opt/hermes/.venv/bin/python -I \
         /opt/nemoclaw-hermes-config/image-build-probes.py prepare-generated-config \
+    && /opt/hermes/.venv/bin/python -I \
+        /opt/nemoclaw-hermes-config/image-build-probes.py onboarding-state \
     && if [ "$NEMOCLAW_MANAGED_IMAGE_CAPABILITY_UNION" = "1" ]; then \
         /opt/hermes/.venv/bin/python -I -c 'import importlib.metadata as m, pathlib, yaml; config=yaml.safe_load(pathlib.Path("/sandbox/.hermes/config.yaml").read_text()); neutral={name: value for name, value in config["platforms"].items() if name != "api_server"}; assert len(neutral) == 32; assert all(value == {"enabled": False} for value in neutral.values()); assert m.version("microsoft-teams-apps") == "2.0.13.4"; assert m.version("aiohttp") == "3.14.3"'; \
     fi \
@@ -1174,6 +1210,7 @@ RUN set -eu; \
         "$config_dir/weixin" \
         "$config_dir/weixin/accounts" \
         "$config_dir/runtime" \
+        "$config_dir/tmp" \
         "$config_dir/lazy-packages"; \
     if [ -e "$data_dir" ] || [ -L "$data_dir" ]; then \
         echo "ERROR: legacy data dir still exists after cleanup: $data_dir" >&2; \
@@ -1203,6 +1240,7 @@ RUN set -eu; \
         /sandbox/.hermes/cron \
         /sandbox/.hermes/gateway \
         /sandbox/.hermes/runtime \
+    && chown gateway:sandbox /sandbox/.hermes/tmp \
     && chmod 3770 /sandbox/.hermes \
     && chmod 770 \
         /sandbox/.hermes/memories \
@@ -1228,6 +1266,7 @@ RUN set -eu; \
         /sandbox/.hermes/weixin \
         /sandbox/.hermes/weixin/accounts \
         /sandbox/.hermes/runtime \
+        /sandbox/.hermes/tmp \
     && chmod 750 /sandbox/.hermes/lazy-packages \
     && chmod 2770 \
         /sandbox/.hermes/logs \
@@ -1239,6 +1278,7 @@ RUN set -eu; \
         /sandbox/.hermes/cron \
         /sandbox/.hermes/gateway \
         /sandbox/.hermes/runtime \
+        /sandbox/.hermes/tmp \
     && chmod 640 /sandbox/.hermes/config.yaml \
     && chmod 640 /sandbox/.hermes/.env \
     && find -P /sandbox/.hermes/logs -type f -exec chown sandbox:sandbox {} + \
@@ -1393,6 +1433,11 @@ RUN test "$(stat -c '%U:%G %a' /sandbox/.hermes/runtime)" = "gateway:sandbox 277
         /sandbox/.hermes/skills
 
 # Pin config hash at build time for config and environment integrity verification at startup.
+# Keep these state updates in one layer to preserve OpenShell's import headroom.
+# Publish the mutable in-tree compatibility hash used by runtime checks.
+# Keep the shared NemoClaw state root consistent across every shipped agent.
+# The root-owned sticky directory protects the managed-startup transaction
+# receipt while leaving the named plugin state directories sandbox-writable.
 RUN install -d -o root -g root -m 0755 /etc/nemoclaw \
     && sha256sum /sandbox/.hermes/config.yaml /sandbox/.hermes/.env \
     > /etc/nemoclaw/hermes.config-hash \
@@ -1402,17 +1447,11 @@ RUN install -d -o root -g root -m 0755 /etc/nemoclaw \
         /etc/nemoclaw/hermes-mcp-transaction.lock \
     && chmod 444 \
         /etc/nemoclaw/hermes.config-hash \
-        /etc/nemoclaw/hermes-mcp-transaction.lock
-
-# Publish the mutable in-tree compatibility hash used by runtime checks.
-RUN cp /etc/nemoclaw/hermes.config-hash /sandbox/.hermes/.config-hash \
+        /etc/nemoclaw/hermes-mcp-transaction.lock \
+    && cp /etc/nemoclaw/hermes.config-hash /sandbox/.hermes/.config-hash \
     && chmod 640 /sandbox/.hermes/.config-hash \
-    && chown sandbox:sandbox /sandbox/.hermes/.config-hash
-
-# Keep the shared NemoClaw state root consistent across every shipped agent.
-# The root-owned sticky directory protects the managed-startup transaction
-# receipt while leaving the named plugin state directories sandbox-writable.
-RUN chown sandbox:sandbox /sandbox/.bashrc /sandbox/.profile \
+    && chown sandbox:sandbox /sandbox/.hermes/.config-hash \
+    && chown sandbox:sandbox /sandbox/.bashrc /sandbox/.profile \
     && chmod 644 /sandbox/.bashrc /sandbox/.profile \
     && chown root:root /sandbox/.nemoclaw \
     && chmod 1755 /sandbox/.nemoclaw \
@@ -1483,6 +1522,9 @@ RUN check_metadata() { \
     && check_absent /opt/nemoclaw-hermes-config/patch-auxiliary-token-limit.py \
     && check_absent /opt/nemoclaw-hermes-config/patch-session-list-preview.py \
     && check_absent /opt/nemoclaw-hermes-config/patch-agent-home.py \
+    && check_absent /opt/nemoclaw-hermes-config/patch-dashboard-action-polling.py \
+    && check_absent /opt/nemoclaw-hermes-config/dashboard-restart-observer.ts \
+    && check_absent /opt/nemoclaw-hermes-config/dashboard-restart-observer.bundle \
     && check_absent /opt/nemoclaw-hermes-config/patch-profile-policy-defaults.py \
     && check_absent /opt/nemoclaw-hermes-config/managed_policy.py \
     && check_absent /usr/local/lib/nemoclaw/patch-hermes-session-list-preview.py \

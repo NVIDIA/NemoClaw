@@ -300,6 +300,12 @@ The OpenShell CLI has no command that starts a gateway, and `openshell status` o
   The procedure requires an explicit provider attachment. Repeat the attachment after rebuilding if the sandbox still needs Tavily.
 </AgentOnly>
 
+<AgentOnly variant="hermes">
+<Warning>
+The rebuild backup excludes Hermes' top-level `/sandbox/.cache` directory. Move any needed files out of `/sandbox/.cache` to `workspace/`, or download them to your host, before running `$$nemoclaw <sandbox-name> rebuild`. The rebuild preserves `workspace/.cache`.
+</Warning>
+</AgentOnly>
+
 ```bash
 $$nemoclaw <sandbox-name> rebuild
 ```
@@ -368,6 +374,10 @@ An installer-driven upgrade can already have created its strict pre-upgrade back
 Unset the variable to use the default, or set a valid value, then rerun the original command.
 The existing sandbox remains unchanged after this preflight refusal.
 
+Legacy OpenClaw sandboxes configured with `nvidia-prod` and no native NVIDIA provider attachment cannot be rebuilt in place.
+Preflight stops before backup or deletion and directs you to run `$$nemoclaw onboard --name <new-sandbox-name>` with NVIDIA Endpoints, verify inference by confirming `$$nemoclaw <new-sandbox-name> status` reports the NVIDIA Endpoints route healthy and a short agent prompt returns a reply (refer to [Verify the Sandbox Inference Route](../../inference/validate-inference/verify-inference-route)), and transfer reviewed workspace files using the [manual transfer workflow](../state-and-backups/transfer-state-manually) with the original sandbox name for downloads and the new sandbox name for uploads.
+Keep the original sandbox and any backups until you verify the replacement sandbox.
+
 </AgentOnly>
 
 For a remote inference provider other than Hermes Provider, preflight checks the selected credential's non-secret expiration metadata from OpenShell.
@@ -430,7 +440,7 @@ A policy written by an older release can list the same host and port with differ
 </AgentOnly>
 
 <AgentOnly variant="hermes">
-The rebuild command transfers the complete Hermes native home, the complete current OpenShell policy, and managed MCP configuration while recreating the container.
+The rebuild command transfers the Hermes native home (excluding the replacement-owned and generation-local paths listed in [Persist Sandbox State](../state-and-backups/create-and-restore-snapshots), including the top-level `/sandbox/.cache` directory while preserving `workspace/.cache`), the complete current OpenShell policy, and managed MCP configuration while recreating the container.
 The opaque native-home transfer includes configuration values written through `nemohermes <name> config set`; NemoClaw does not select or merge individual configuration dotpaths.
 A capture failure stops before deletion; a restore or verification failure exits nonzero and preserves recovery state.
 For that one replacement create, NemoClaw adds baseline fields required by the current replacement image when they are absent from the live policy. Existing values, network keys, and same-name live network entries win, so host changes are not overwritten. NemoClaw does not save a desired-policy copy or enforce that handoff after OpenShell creates the sandbox.
@@ -469,6 +479,8 @@ MCP restoration performs an acknowledged gateway reload, so NemoClaw finishes by
 The gateway starts during recreation and reads its durable state before the restore replaces it, which is why the first post-restore restart must happen before managed MCP restoration.
 `rebuild` exits nonzero instead of reporting success when it cannot verify final gateway health or managed MCP state.
 Follow the printed recovery guidance.
+If state restoration is incomplete, follow [Continue an Interrupted Replacement](#continue-an-interrupted-replacement) to retry the original archive.
+After state restoration succeeds, use the following commands for gateway or managed MCP failures.
 Run `$$nemoclaw <sandbox-name> gateway restart` first to request a native gateway restart.
 After gateway health returns, run `$$nemoclaw <sandbox-name> recover` only to reconcile host-side forwards or cron restore state.
 If gateway health does not return, run `$$nemoclaw <sandbox-name> stop`, then `$$nemoclaw <sandbox-name> start`.
@@ -584,6 +596,20 @@ A successful reconciliation reports `Cleared absent replacement recovery for '<n
 If the gateway or Docker daemon cannot confirm absence, the runtime binding changed, or the recovery records disagree, the command exits nonzero and keeps the recovery state.
 Correct the reported condition and rerun the same rebuild command; keep the recovery files and backup in place.
 
+<AgentOnly variant="openclaw,hermes">
+If `destroy` or `rebuild` reports `retained recovery is unavailable for Podman gateways`, retrying cannot resolve that record.
+The command removes no sandbox resources and leaves the recovery record unresolved.
+Preserve the retained sandbox, recovery files, and any backups.
+To create another sandbox on Podman, use a different name:
+
+```bash
+NEMOCLAW_GATEWAY_RUNTIME=podman $$nemoclaw onboard --name <new-sandbox-name>
+```
+
+Verify the new sandbox with `$$nemoclaw <new-sandbox-name> status`.
+Creating it does not recover the retained sandbox's data or clear its recovery record.
+</AgentOnly>
+
 If the original sandbox still exists, its retained backup can exclude conversations, files, or MCP changes made after the interrupted attempt.
 The rerun stops before MCP preparation or sandbox deletion and preserves the backup and recovery files.
 This refusal also applies when the retained backup has no MCP handoff.
@@ -656,11 +682,17 @@ A mount-free journal written before NemoClaw bound host-mount identity remains r
 An accepted replacement is not deleted again.
 
 <AgentOnly variant="hermes">
-A rerun that accepts a journaled Hermes replacement checks for any retained NemoClaw gate before it retires the replacement journal.
-When the gate exists, the rerun validates the restored cron tree and releases the gate first.
-If validation or gate release fails, NemoClaw preserves the accepted replacement, state backup, and replacement journal.
+If state restoration is incomplete, preserve the backup, onboarding session, and accepted replacement.
+Correct the reported restore error, then rerun the original `rebuild` command with the same replacement settings.
+The retry restores the original archive on that replacement and releases its snapshot startup hold after integrity publication succeeds.
+This also recovers an interruption between integrity publication and hold release.
+The `recover` command does not complete snapshot restoration or release its startup hold.
+
+After state restoration succeeds, the rerun checks for a retained NemoClaw cron gate before it retires the replacement journal.
+When a cron gate exists, the rerun validates the restored cron tree and releases that gate first.
+If cron validation or gate release fails, NemoClaw preserves the accepted replacement, state backup, and replacement journal.
 New Hermes turns and cron dispatch remain blocked.
-Correct the reported restore problem, then run `$$nemoclaw <name> recover`.
+Correct the reported cron recovery problem, then run `$$nemoclaw <name> recover`.
 After recovery succeeds, rerun `rebuild` with the same replacement settings so NemoClaw can retire the journal.
 </AgentOnly>
 The command reports `Sandbox '<name>' already holds the replacement from the interrupted rebuild.` and preserves the state backup path when one exists.
@@ -670,7 +702,15 @@ After the sandbox registry proves the journaled replacement identity and generat
 
 NemoClaw fails closed when the selected gateway, replacement settings, durable source registry fields, or live source or target identity no longer matches the journal. The error names the sandbox and the mismatch that stopped recovery. Do not delete a same-name sandbox to bypass this check. Inspect the named OpenShell gateway and sandbox, correct the reported drift, and rerun the original command. Visible settings cannot correct the legacy host-mount journal case described above.
 
-A same-name recreation started by `$$nemoclaw onboard` uses the same replacement journal. If that recreation is interrupted after the `Journaled replacement` message, rerun the original onboarding command with the same target settings. The active replacement can continue without adding `--resume`. Use `--resume` for interrupted onboarding steps that occur before a replacement journal exists.
+A same-name recreation started by `$$nemoclaw onboard` uses the same replacement journal.
+After the `Journaled replacement` message, ordinary journal continuation uses the original onboarding command with the same target settings and does not require `--resume`.
+Use `--resume` for interrupted onboarding steps before a journal exists and for the snapshot-restore failure described below.
+If onboarding reports `State restoration for '<name>' is incomplete.` and confirms that the original snapshot and verified replacement were preserved, keep that snapshot, replacement, and original onboarding session.
+Correct the reported restore cause, then rerun onboarding with `--resume` to retry the original snapshot on that replacement.
+Use the original target settings, environment selections, and any original `--from <Dockerfile>` or `--from-image <image>` input with the same value.
+If the original command included `--fresh`, replace it with `--resume`; the two flags are mutually exclusive.
+Do not discard the session, recreate the replacement, or back up its partially restored state.
+The retry refuses a changed session, snapshot, replacement identity, or target settings and keeps the recovery state.
 
 If the complete native home/workspace cannot be archived, NemoClaw reports the transfer failure and stops before deleting the original sandbox.
 This fail-closed behavior also applies to `rebuild --force`; NemoClaw never publishes a partial native-home archive as a restore source.

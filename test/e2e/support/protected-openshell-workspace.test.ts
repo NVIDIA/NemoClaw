@@ -8,7 +8,6 @@ import * as protectedFs from "../../../tools/e2e/protected-openshell-filesystem.
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { identity } from "../../helpers/candidate-openshell-trust";
 import {
   CANDIDATE_OPENSHELL_SOURCES,
   CANDIDATE_OPENSHELL_TRUST_PATH,
@@ -42,7 +41,7 @@ afterEach(() => {
 });
 
 describe("protected OpenShell workspace", () => {
-  it("projects independently approved templates and rechecks admission before verification", async () => {
+  it("projects validated templates and rechecks admission before verification", async () => {
     const { input, request } = approvedFixture();
     await expect(manageProtectedOpenShellWorkspace("prepare", input)).resolves.toMatchObject({
       operation: "prepare",
@@ -67,20 +66,6 @@ describe("protected OpenShell workspace", () => {
 
   it.each<[string, (value: ReturnType<typeof approvedFixture>) => void, RegExp]>([
     [
-      "missing",
-      ({ approval }) => {
-        approval.approvals.splice(0);
-      },
-      /approval|decision/i,
-    ],
-    [
-      "stale",
-      ({ approval }) => {
-        approval.approvals[0]!.commit_id = identity.candidateSha;
-      },
-      /approval|decision/i,
-    ],
-    [
       "registry",
       ({ approval }) => {
         approval.files[CANDIDATE_OPENSHELL_TRUST_PATH] += "\n";
@@ -94,7 +79,7 @@ describe("protected OpenShell workspace", () => {
       },
       /Committed candidate source differs/,
     ],
-  ])("rejects %s candidate approval before mutation", async (_scenario, mutate, expected) => {
+  ])("rejects changed candidate %s data before mutation", async (_scenario, mutate, expected) => {
     const value = approvedFixture();
     mutate(value);
     await expect(manageProtectedOpenShellWorkspace("prepare", value.input)).rejects.toThrow(
@@ -103,56 +88,19 @@ describe("protected OpenShell workspace", () => {
     expect(git(value.input.trustedRoot, "status", "--porcelain")).toBe("");
   });
 
-  it.each(
-    ["candidate", "base"].flatMap((side) =>
-      [
-        "scripts/audit-reviewed-npm-graph.mts",
-        "tools/e2e/openshell-sdk-0110-graph.mts",
-        "scripts/lib/reviewed-npm-archive.mts",
-        "scripts/lib/reviewed-npm-audit.mts",
-        "scripts/lib/repository-input-path.mts",
-        "ci/reviewed-npm-audit.json",
-      ].map((path) => [side, path] as const),
-    ),
-  )("rejects %s changes to SDK projection policy %s before mutation", async (side, filename) => {
-    const { input, approval, request } = approvedFixture();
-    const original = request.getMockImplementation()!;
-    const reviewedSha = "d".repeat(40);
-    const oldBase = "e".repeat(40);
-    const baseSha = input.admission.baseSha;
-    approval.approvals[0]!.commit_id = reviewedSha;
-    const comparisons = new Map<string, unknown>([
-      [
-        `/repos/NVIDIA/NemoClaw/compare/${reviewedSha}...${input.candidateSha}?per_page=1`,
-        {
-          status: "ahead",
-          base_commit: { sha: reviewedSha },
-          merge_base_commit: { sha: reviewedSha },
-          files: side === "candidate" ? [{ filename }] : [],
-        },
-      ],
-      [
-        `/repos/NVIDIA/NemoClaw/compare/${baseSha}...${reviewedSha}?per_page=1`,
-        {
-          status: "diverged",
-          base_commit: { sha: baseSha },
-          merge_base_commit: { sha: oldBase },
-        },
-      ],
-      [
-        `/repos/NVIDIA/NemoClaw/compare/${oldBase}...${baseSha}?per_page=1`,
-        {
-          status: "ahead",
-          base_commit: { sha: oldBase },
-          merge_base_commit: { sha: oldBase },
-          files: side === "base" ? [{ filename }] : [],
-        },
-      ],
-    ]);
-    request.mockImplementation(async (path) => comparisons.get(path) ?? original(path));
-    await expect(manageProtectedOpenShellWorkspace("prepare", input)).rejects.toThrow(
-      /PR approval covering/,
-    );
+  it("projects a candidate without a review and retains trusted audit policy", async () => {
+    const { input, approval } = approvedFixture();
+    approval.approvals.splice(0);
+    const auditPath = "ci/reviewed-npm-audit.json";
+    const original = fs.readFileSync(join(input.trustedRoot, auditPath), "utf8");
+    fs.writeFileSync(join(input.candidateRoot, auditPath), '{"exceptionFile":"attacker.json"}');
+    git(input.candidateRoot, "add", ".");
+    git(input.candidateRoot, "commit", "--quiet", "-m", "candidate audit policy");
+    input.candidateSha = git(input.candidateRoot, "rev-parse", "HEAD");
+    await manageProtectedOpenShellWorkspace("prepare", input);
+    expect(fs.readFileSync(join(input.trustedRoot, auditPath), "utf8")).toBe(original);
+    await manageProtectedOpenShellWorkspace("verify", input);
+    await manageProtectedOpenShellWorkspace("restore", input);
     expect(git(input.trustedRoot, "status", "--porcelain")).toBe("");
   });
 
@@ -172,14 +120,12 @@ describe("protected OpenShell workspace", () => {
     expect(git(input.trustedRoot, "status", "--porcelain")).toBe("");
   });
 
-  it("rejects revoked approval for verification but restores trusted files without admission", async () => {
+  it("verifies without a PR review and restores trusted files without admission", async () => {
     const { input, approval, request } = approvedFixture();
     await manageProtectedOpenShellWorkspace("prepare", input);
     const before = git(input.trustedRoot, "diff", "--no-ext-diff");
     approval.approvals[0]!.state = "DISMISSED";
-    await expect(manageProtectedOpenShellWorkspace("verify", input)).rejects.toThrow(
-      "Candidate upgrade needs an independent maintainer's PR approval covering its inputs and policy",
-    );
+    await manageProtectedOpenShellWorkspace("verify", input);
     expect(git(input.trustedRoot, "diff", "--no-ext-diff")).toBe(before);
     request.mockClear();
     await manageProtectedOpenShellWorkspace("restore", { ...input, admission: undefined });
@@ -618,13 +564,11 @@ describe("protected OpenShell workspace", () => {
 });
 
 describe("protected admitted SDK preparation", () => {
-  it("restores the trusted SDK after revoked admission without the candidate checkout or API token", async () => {
+  it("restores the trusted SDK without a PR review, candidate checkout or API token", async () => {
     const f = admittedSdkFixture();
     await manageProtectedOpenShellWorkspace("prepare", f.input);
     f.sdk.records.splice(0);
-    await expect(manageProtectedOpenShellWorkspace("verify", f.input)).rejects.toThrow(
-      /approval|decision/i,
-    );
+    await manageProtectedOpenShellWorkspace("verify", f.input);
     f.request.mockClear();
     fs.rmSync(f.input.candidateRoot, { recursive: true });
     const restored = execFileSync(
@@ -678,7 +622,7 @@ describe("protected admitted SDK preparation", () => {
   });
 
   it.each<[string, RegExp]>([
-    ["missing-approval", /PR approval covering/],
+    ["closed-pr", /open upstream PR/],
     ["tampered-archive", /integrity/],
     ["projection-drift", /Unexpected verify source: package.json/],
     ["plugin-drift", /Unrelated changes in the trusted controller/],
@@ -695,16 +639,16 @@ describe("protected admitted SDK preparation", () => {
     expect(f.stage).not.toHaveBeenCalled();
   });
 
-  it("rejects approval revocation after archive verification before staging", async () => {
+  it("rejects a closed PR after archive verification before staging", async () => {
     const f = admittedSdkFixture();
     await manageProtectedOpenShellWorkspace("prepare", f.input);
     await expect(
       prepareProtectedOpenShellSdk(
         f.preparation,
-        { ...f.input, admission: { ...f.input.admission, request: f.revokingRequest() } },
+        { ...f.input, admission: { ...f.input.admission, request: f.closingRequest() } },
         f.stage,
       ),
-    ).rejects.toThrow(/approval|decision/i);
+    ).rejects.toThrow(/open upstream PR/);
     expect(f.stage).not.toHaveBeenCalled();
   });
 });

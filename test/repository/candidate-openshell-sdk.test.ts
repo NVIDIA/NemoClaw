@@ -59,7 +59,7 @@ describe("admitted candidate SDK packages", () => {
     },
   );
 
-  it("packages a newly approved SDK with a commit-bound artifact name", async () => {
+  it("packages a new SDK without a PR review with a commit-bound artifact name", async () => {
     const f = candidateSdkFixture();
     const root = mkdtempSync(join(tmpdir(), "nemoclaw-candidate-sdk-publication-"));
     roots.push(root);
@@ -81,7 +81,7 @@ describe("admitted candidate SDK packages", () => {
       candidate: true,
       artifactName: f.sdk.artifactName,
       artifact: join(root, "output", f.sdk.artifactName),
-      bundleName: `candidate-openshell-sdk-123-${sdkCandidateIdentity.candidateSha}-${sdkCandidateIdentity.baseSha}-50`,
+      bundleName: `candidate-openshell-sdk-123-${sdkCandidateIdentity.candidateSha}-${sdkCandidateIdentity.baseSha}`,
     });
     expect(readFileSync(join(root, "output", f.sdk.artifactName))).toEqual(f.bytes);
     expect(pack).toHaveBeenCalledOnce();
@@ -105,7 +105,7 @@ describe("admitted candidate SDK packages", () => {
     ]);
   });
 
-  it("binds a new SDK artifact to the candidate, base and current approval", async () => {
+  it("binds a new SDK artifact to the candidate and base commits", async () => {
     const f = candidateSdkFixture();
     await expect(
       readCandidateSdkPackageDecision(sdkCandidateIdentity, f.request, f.trustedSource),
@@ -113,7 +113,7 @@ describe("admitted candidate SDK packages", () => {
       required: true,
       candidate: true,
       artifactName: f.sdk.artifactName,
-      bundleName: `candidate-openshell-sdk-123-${sdkCandidateIdentity.candidateSha}-${sdkCandidateIdentity.baseSha}-50`,
+      bundleName: `candidate-openshell-sdk-123-${sdkCandidateIdentity.candidateSha}-${sdkCandidateIdentity.baseSha}`,
     });
   });
 
@@ -158,7 +158,8 @@ describe("admitted candidate SDK packages", () => {
     const { sourceRegistryPackageReplacement: _old, ...expected } = f.trusted;
     expect(JSON.parse(result.configSource)).toEqual({ ...expected, sourceRegistryPackage: f.sdk });
     expect(result.sources["package-lock.json"]).toBe(f.sources["package-lock.json"]);
-    expect(result.reviewer).toBe("reviewer");
+    expect(result).not.toHaveProperty("reviewer");
+    expect(result).not.toHaveProperty("reviewId");
   });
 
   it.each([
@@ -231,90 +232,104 @@ describe("admitted candidate SDK packages", () => {
     ).rejects.toThrow(/cannot replace/);
   });
 
-  it("requires independent current admission before reading package inputs", async () => {
+  it("reads candidate SDK inputs without requiring a PR review", async () => {
     const f = candidateSdkFixture();
     f.records.length = 0;
     await expect(
       readApprovedOpenShellSdkConfig(sdkCandidateIdentity, f.request, f.trustedSource),
-    ).rejects.toThrow(/independent maintainer/);
-    expect(f.request.mock.calls.some(([route]) => route.includes("/contents/"))).toBe(false);
+    ).resolves.toMatchObject({ sources: f.sources });
+    expect(f.request.mock.calls.some(([route]) => /\/(reviews|permission)/u.test(route))).toBe(
+      false,
+    );
   });
 
-  it.each(["success", "revoked", "corrupt", "reapproved", "head-moved", "pack-failed"])(
-    "packages with script execution disabled and handles %s",
-    async (result) => {
-      const f = candidateSdkFixture();
-      const root = mkdtempSync(join(tmpdir(), "nemoclaw-candidate-sdk-package-"));
-      roots.push(root);
-      const archivePath = join(root, "sdk.tgz");
-      writeFileSync(archivePath, result === "corrupt" ? "substituted" : f.bytes);
-      const outcomes = {
-        success: () => {},
-        corrupt: () => {},
-        revoked: () => {
-          f.records.length = 0;
-        },
-        reapproved: () => {
-          f.records[0]!.id = 51;
-        },
-        "head-moved": () => {
-          f.pr.head.sha = "d".repeat(40);
-        },
-        "pack-failed": () => {
-          throw new Error("fixture package download failed");
-        },
-      };
-      const pack = vi.fn((_request: ReviewedNpmArchiveRequest) => {
-        outcomes[result as keyof typeof outcomes]();
-        return { archivePath, rootDirectory: root };
-      });
-      const remove = vi.fn();
-      const output = join(root, "output");
-      const task = packageApprovedCandidateOpenShellSdk(output, sdkCandidateIdentity, f.request, {
-        pack,
-        remove,
-        readAuditConfig: () => f.trustedSource,
-        env: {
-          GITHUB_TOKEN: "fixture-read-token",
-          GH_TOKEN: "fixture-cli-token",
-          NODE_AUTH_TOKEN: "fixture-package-token",
-        },
-      });
-      const assertions = {
-        success: async () => {
-          const artifact = await task;
-          expect(readFileSync(artifact)).toEqual(f.bytes);
-        },
-        revoked: async () => {
-          await expect(task).rejects.toThrow(/independent maintainer/);
-          expect(existsSync(output)).toBe(false);
-        },
-        corrupt: async () => {
-          await expect(task).rejects.toThrow(/integrity mismatch/);
-          expect(existsSync(output)).toBe(false);
-        },
-        reapproved: async () => {
-          await expect(task).rejects.toThrow(/admission changed/);
-          expect(existsSync(output)).toBe(false);
-        },
-        "head-moved": async () => {
-          await expect(task).rejects.toThrow(/open upstream PR/);
-          expect(existsSync(output)).toBe(false);
-        },
-        "pack-failed": async () => {
-          await expect(task).rejects.toThrow(/package download failed/);
-          expect(existsSync(output)).toBe(false);
-        },
-      };
-      await assertions[result as keyof typeof assertions]();
-      expect(pack).toHaveBeenCalledOnce();
-      expect(pack.mock.calls[0]![0].env).toEqual({
+  it.each([
+    "success",
+    "revoked",
+    "corrupt",
+    "reapproved",
+    "source-changed",
+    "head-moved",
+    "pack-failed",
+  ])("packages with script execution disabled and handles %s", async (result) => {
+    const f = candidateSdkFixture();
+    const root = mkdtempSync(join(tmpdir(), "nemoclaw-candidate-sdk-package-"));
+    roots.push(root);
+    const archivePath = join(root, "sdk.tgz");
+    writeFileSync(archivePath, result === "corrupt" ? "substituted" : f.bytes);
+    const outcomes = {
+      success: () => {},
+      corrupt: () => {},
+      revoked: () => {
+        f.records.length = 0;
+      },
+      reapproved: () => {
+        f.records[0]!.id = 51;
+      },
+      "source-changed": () => {
+        f.change("package.json", (value) => {
+          value.description = "changed";
+        });
+      },
+      "head-moved": () => {
+        f.pr.head.sha = "d".repeat(40);
+      },
+      "pack-failed": () => {
+        throw new Error("fixture package download failed");
+      },
+    };
+    const pack = vi.fn((_request: ReviewedNpmArchiveRequest) => {
+      outcomes[result as keyof typeof outcomes]();
+      return { archivePath, rootDirectory: root };
+    });
+    const remove = vi.fn();
+    const output = join(root, "output");
+    const task = packageApprovedCandidateOpenShellSdk(output, sdkCandidateIdentity, f.request, {
+      pack,
+      remove,
+      readAuditConfig: () => f.trustedSource,
+      env: {
+        GITHUB_TOKEN: "fixture-read-token",
+        GH_TOKEN: "fixture-cli-token",
         NODE_AUTH_TOKEN: "fixture-package-token",
-        NPM_CONFIG_IGNORE_SCRIPTS: "true",
-      });
-      expect(remove).toHaveBeenCalledTimes(result === "pack-failed" ? 0 : 1);
-    },
-  );
+      },
+    });
+    const assertions = {
+      success: async () => {
+        const artifact = await task;
+        expect(readFileSync(artifact)).toEqual(f.bytes);
+      },
+      revoked: async () => {
+        expect(readFileSync(await task)).toEqual(f.bytes);
+      },
+      corrupt: async () => {
+        await expect(task).rejects.toThrow(/integrity mismatch/);
+        expect(existsSync(output)).toBe(false);
+      },
+      reapproved: async () => {
+        expect(readFileSync(await task)).toEqual(f.bytes);
+      },
+      "source-changed": async () => {
+        await expect(task).rejects.toThrow(/admission changed/);
+        expect(existsSync(output)).toBe(false);
+      },
+      "head-moved": async () => {
+        await expect(task).rejects.toThrow(/open upstream PR/);
+        expect(existsSync(output)).toBe(false);
+      },
+      "pack-failed": async () => {
+        await expect(task).rejects.toThrow(/package download failed/);
+        expect(existsSync(output)).toBe(false);
+      },
+    };
+    await assertions[result as keyof typeof assertions]();
+    expect(pack).toHaveBeenCalledOnce();
+    expect(pack.mock.calls[0]![0].env).toEqual({
+      NODE_AUTH_TOKEN: "fixture-package-token",
+      NPM_CONFIG_IGNORE_SCRIPTS: "true",
+    });
+    expect(remove).toHaveBeenCalledTimes(result === "pack-failed" ? 0 : 1);
+  });
 
   it("preserves an existing output directory without calling admission or npm", async () => {
     const f = candidateSdkFixture();
@@ -339,7 +354,7 @@ describe("candidate SDK audit admission", () => {
     return root;
   }
 
-  it("audits the admitted SDK with trusted policy and rechecks approval before success", async () => {
+  it("audits the admitted SDK with trusted policy and rechecks PR identity before success", async () => {
     const f = candidateSdkFixture();
     f.change("ci/reviewed-npm-audit.json", (config) => {
       config.severityThreshold = "critical";
@@ -357,7 +372,7 @@ describe("candidate SDK audit admission", () => {
     const { sourceRegistryPackageReplacement: _old, ...trusted } = f.trusted;
     expect(audit).toHaveBeenCalledExactlyOnceWith({ ...trusted, sourceRegistryPackage: f.sdk });
     expect(
-      f.request.mock.calls.filter(([route]) => route.includes("/reviews?")).length,
+      f.request.mock.calls.filter(([route]) => route.endsWith("/pulls/123")).length,
     ).toBeGreaterThanOrEqual(2);
   });
 
@@ -382,9 +397,9 @@ describe("candidate SDK audit admission", () => {
     change: (fixture: ReturnType<typeof candidateSdkFixture>, root: string) => void;
   }[] = [
     {
-      failure: "approval",
+      failure: "PR identity",
       change: (fixture) => {
-        fixture.records.length = 0;
+        fixture.pr.state = "closed";
       },
     },
     {

@@ -62,7 +62,7 @@ type LockedGraph = LockedGraphIdentity &
 type AuditConfig = Readonly<{
   archivePackages: readonly ReviewedPackage[];
   archiveGraphId: string;
-  archiveTarVersion: "8.1.0";
+  archiveTarVersion: "8.1.6";
   artifactDirectory: string;
   exceptionFile: string;
   lockedGraphs: readonly LockedGraph[];
@@ -226,7 +226,7 @@ export function parseAuditConfig(contents: string): AuditConfig {
     !SEVERITIES.includes(parsed.severityThreshold) ||
     typeof parsed.archiveGraphId !== "string" ||
     !parsed.archiveGraphId ||
-    parsed.archiveTarVersion !== "8.1.0" ||
+    parsed.archiveTarVersion !== "8.1.6" ||
     typeof parsed.exceptionFile !== "string" ||
     !parsed.exceptionFile ||
     !Array.isArray(parsed.archivePackages) ||
@@ -298,8 +298,8 @@ export function readTrustedAuditConfig(): AuditConfig {
 }
 
 export function reviewedArchiveGraphManifest(archiveTarVersion: unknown) {
-  if (archiveTarVersion !== "8.1.0") {
-    throw new Error("reviewed archive graph tar version must be exactly 8.1.0");
+  if (archiveTarVersion !== "8.1.6") {
+    throw new Error("reviewed archive graph tar version must be exactly 8.1.6");
   }
   return {
     name: "nemoclaw-reviewed-production-graph",
@@ -307,12 +307,13 @@ export function reviewedArchiveGraphManifest(archiveTarVersion: unknown) {
       "@modelcontextprotocol/sdk": "1.32.0",
       "@azure/msal-node": "7.1.0",
       "body-parser": "2.4.0",
+      domutils: "4.1.0",
       // npm bundles its private HTTP client; the installed recipe below
       // replaces that copy before this graph is audited.
       npm: { ".": "12.2.1", undici: "6.29.1" },
       "proxy-addr": "2.0.8",
       tar: archiveTarVersion,
-      ws: "8.23.0",
+      ws: "8.23.4",
       zod: "4.6.6",
       "undici@>=8.0.0 <8.12.3": "8.12.3",
       "undici@>=7.18.0 <7.30.1": "7.30.1",
@@ -344,7 +345,7 @@ export function stageReviewedArchiveForInstall(
 function materializeArchiveGraph(
   packages: readonly ReviewedPackage[],
   tempRoot: string,
-  archiveTarVersion: "8.1.0",
+  archiveTarVersion: "8.1.6",
 ): string {
   const graphDirectory = path.join(tempRoot, "reviewed-archive-graph");
   fs.mkdirSync(graphDirectory);
@@ -518,10 +519,10 @@ export function materializeReviewedAuditTar(directory: string): void {
   const lock = readJsonObject(path.join(directory, "package-lock.json"), "Audit graph lock");
   const npm = lock.packages?.["node_modules/npm"];
   const tar = lock.packages?.["node_modules/npm/node_modules/tar"];
-  if (tar?.version !== "8.1.0") return;
+  if (tar?.version !== "8.1.6") return;
   const integrity =
-    "sha512-0QsCa04wk0hddEWM4hSNMtgewhgvFTW+KzMKJzsSIGO2/snEWyaD9s72p9Is8SXHvbd6sxjInzzT39/yxOWTTw==";
-  const tarballUrl = "https://registry.npmjs.org/tar/-/tar-8.1.0.tgz";
+    "sha512-OVLuLW96E2xmF6Ch6ej2wp8l0weK3i/fqilEyzsk59B3lCIOEXo4UvM4nTJ/Im2n9f+7MnJTzDY3BItdNkt/+Q==";
+  const tarballUrl = "https://registry.npmjs.org/tar/-/tar-8.1.6.tgz";
   if (npm?.version !== "12.2.1" || tar.integrity !== integrity || tar.resolved !== tarballUrl) {
     throw new Error("Reviewed audit npm-private tar identity has drifted");
   }
@@ -535,16 +536,16 @@ export function materializeReviewedAuditTar(directory: string): void {
     "Audit tar root",
   );
   const current = readJsonObject(path.join(destination, "package.json"), "Audit tar manifest");
-  if (current.name !== "tar" || !["7.5.22", "8.1.0"].includes(current.version)) {
+  if (current.name !== "tar" || !["7.5.22", "8.1.6"].includes(current.version)) {
     throw new Error("Reviewed audit bundled tar identity has drifted");
   }
   rejectUnsafePackageTree(destination, "Audit tar package");
-  if (current.version === "8.1.0") return;
+  if (current.version === "8.1.6") return;
   const archive = packReviewedNpmArchive({
-    packageSpec: "tar@8.1.0",
+    packageSpec: "tar@8.1.6",
     expectedIntegrity: integrity,
     tarballUrl,
-    label: "Reviewed audit tar 8.1.0",
+    label: "Reviewed audit tar 8.1.6",
   });
   try {
     const replacement = path.join(archive.rootDirectory, "replacement");
@@ -569,8 +570,8 @@ export function materializeReviewedAuditTar(directory: string): void {
       path.join(replacement, "package.json"),
       "Reviewed audit tar replacement",
     );
-    if (manifest.name !== "tar" || manifest.version !== "8.1.0") {
-      throw new Error("Reviewed audit replacement must be tar@8.1.0");
+    if (manifest.name !== "tar" || manifest.version !== "8.1.6") {
+      throw new Error("Reviewed audit replacement must be tar@8.1.6");
     }
     // The outer materializer owns and removes this entire private graph on any failure.
     fs.rmSync(destination, { recursive: true });

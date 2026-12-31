@@ -623,7 +623,7 @@ describe("PR merge conflict fixer", () => {
         "--credential",
         "OPENAI_API_KEY",
         "--config",
-        "OPENAI_BASE_URL=https://inference-api.nvidia.com/v1",
+        "OPENAI_BASE_URL=https://openrouter.ai/api/v1",
       ],
       expect.objectContaining({
         env: expect.objectContaining({ OPENAI_API_KEY: "provider-secret" }),
@@ -631,15 +631,7 @@ describe("PR merge conflict fixer", () => {
     );
     expect(run).toHaveBeenCalledWith(
       "openshell",
-      [
-        "inference",
-        "set",
-        "--provider",
-        "terra",
-        "--model",
-        "azure/openai/gpt-5.6-terra",
-        "--no-verify",
-      ],
+      ["inference", "set", "--provider", "terra", "--model", "openai/gpt-5.6-terra", "--no-verify"],
       expect.anything(),
     );
     expect(vi.mocked(tools.start)).toHaveBeenCalledWith(
@@ -721,7 +713,7 @@ describe("PR merge conflict fixer", () => {
         "/sandbox/repo",
         "PI_CODING_AGENT_DIR=/sandbox/pi-config",
         "--model",
-        "azure/openai/gpt-5.6-terra",
+        "openai/gpt-5.6-terra",
         "--no-context-files",
         "--no-skills",
         "--offline",
@@ -795,7 +787,7 @@ describe("PR merge conflict fixer", () => {
       api: "openai-completions",
       apiKey: "unused",
       baseUrl: "https://inference.local/v1",
-      models: [{ id: "azure/openai/gpt-5.6-terra" }],
+      models: [{ id: "openai/gpt-5.6-terra" }],
     });
     expect(resolverPrompt()).toContain("Stage every resolved conflict with Git.");
   });

@@ -1202,7 +1202,7 @@ function pullOllamaModelViaHttp(model: string): Promise<boolean> {
         return;
       }
 
-      const pct = Math.floor((evt.completed / evt.total) * 100);
+      const pct = Math.min(100, Math.max(0, Math.floor((evt.completed / evt.total) * 100)));
       if (isTTY) {
         const bar = renderBar(pct);
         const sz = `${formatSize(evt.completed)} / ${formatSize(evt.total)}`;

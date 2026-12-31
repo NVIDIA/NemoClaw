@@ -17,7 +17,11 @@ import { trustedSandboxShellScript } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
 import { requireHostedInferenceConfig } from "../fixtures/hosted-inference.ts";
 import { prepareOwnedSandboxForOnboard } from "../fixtures/owned-sandbox-cleanup.ts";
-import { BRAVE_AGENT_BOUNDARY, BRAVE_SHELL_BOUNDARY } from "./brave-search-helpers.ts";
+import {
+  BRAVE_AGENT_BOUNDARY,
+  BRAVE_SHELL_BOUNDARY,
+  braveExportOutcome,
+} from "./brave-search-helpers.ts";
 
 const SANDBOX_NAME = "e2e-brave-search";
 
@@ -30,6 +34,7 @@ test(
         "onboard Brave-enabled OpenClaw sandbox with synthetic credentials",
         "inspect OpenClaw agent command credential isolation",
         "inspect fresh login shell credential isolation",
+        "export the Brave-enabled sandbox for v1",
       ],
     },
   },
@@ -43,6 +48,7 @@ test(
         "production onboarding attaches Brave using a synthetic credential",
         "BRAVE_API_KEY is absent or an OpenShell placeholder in the OpenClaw agent command",
         "BRAVE_API_KEY is absent or an OpenShell placeholder in a fresh login shell",
+        "config export writes Brave as a v1 kind: api integration that reads BRAVE_API_KEY, and the OpenClaw Brave plugin from the plugin volume, without the key; Podman refuses export",
       ],
     });
     await runtimeProvider.requireAvailable({
@@ -117,5 +123,49 @@ test(
       },
     );
     expect(shell.exitCode, resultText(shell)).toBe(0);
+
+    progress.phase("export the Brave-enabled sandbox for v1");
+    const exported = await host.nemoclaw(["config", "export", SANDBOX_NAME, "--output", "-"], {
+      artifactName: "config-export-brave",
+      env,
+      redactionValues,
+      timeoutMs: 5 * 60_000,
+    });
+    const outcome = braveExportOutcome(exported, SANDBOX_NAME, BRAVE_TEST_KEY);
+    expect(outcome, resultText(exported)).toEqual(
+      runtimeProvider.id === "podman"
+        ? { exported: false, podmanRefusal: true, keyInOutput: false }
+        : {
+            exported: true,
+            integration: {
+              kind: "api",
+              endpoints: ["https://api.search.brave.com"],
+              sandboxEnv: "BRAVE_API_KEY",
+              authStyle: "header",
+              headerName: "X-Subscription-Token",
+              rules: ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"].map((method) => ({
+                allow: { method, path: "/**" },
+              })),
+              credential: { env: "BRAVE_API_KEY" },
+            },
+            integrationRefs: ["brave-search"],
+            plugins: {
+              external: {
+                paths: ["/sandbox/plugins/brave"],
+                entries: { brave: { enabled: true } },
+              },
+            },
+            mounts: [
+              {
+                type: "volume",
+                source: outcome.pluginVolume,
+                target: "/sandbox/plugins",
+                read_only: true,
+              },
+            ],
+            pluginVolume: expect.stringMatching(/^openclaw-plugins-[0-9a-f-]{36}$/u),
+            keyInOutput: false,
+          },
+    );
   },
 );

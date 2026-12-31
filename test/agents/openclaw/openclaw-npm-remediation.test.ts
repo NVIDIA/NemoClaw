@@ -10,6 +10,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -262,6 +263,64 @@ afterEach(() => {
 });
 
 describe("OpenClaw npm remediation", () => {
+  it.skipIf(process.platform === "win32")(
+    "passes the committed archive pin to the remediation npm child and cleans up a failed pack",
+    () => {
+      const root = mkdtempSync(path.join(tmpdir(), "nemoclaw-remediation-pin-"));
+      temporaryDirectories.push(root);
+      const source = path.join(root, "package");
+      mkdirSync(source);
+      writeJson(path.join(source, "package.json"), {
+        name: "@openclaw/slack",
+        version: "2026.9.2",
+      });
+      const archivePath = path.join(root, "source.tgz");
+      const packed = spawnSync("tar", ["-czf", archivePath, "-C", root, "package"], {
+        encoding: "utf8",
+      });
+      expect(packed.status, packed.stderr).toBe(0);
+      const integrity =
+        "sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==";
+      const capture = path.join(root, "pack-environment.json");
+      const executable = path.join(root, "npm-probe");
+      writeFileSync(
+        executable,
+        `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+if (args[0] === "view") {
+  console.log(args[2] === "dist.integrity" ? ${JSON.stringify(integrity)} : "https://registry.npmjs.org/proxy-addr/-/proxy-addr-2.0.8.tgz");
+} else {
+  fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify({
+    pin: process.env.NEMOCLAW_REVIEWED_NPM_INTEGRITY,
+    }));
+  process.exit(23);
+}
+`,
+        { mode: 0o700 },
+      );
+      const workingDirectory = path.join(root, "work");
+      expect(() =>
+        buildRemediatedOpenClawPluginArchive({
+          archivePath,
+          packageSpec: "@openclaw/slack@2026.9.2",
+          workingDirectory,
+          env: {
+            NEMOCLAW_REVIEWED_NPM_ARCHIVE_DIR: "",
+            NEMOCLAW_REVIEWED_NPM_EXECUTABLE: executable,
+            NEMOCLAW_REVIEWED_NPM_INTEGRITY: "untrusted-outer-pin",
+          },
+        }),
+      ).toThrow(OpenClawNpmRemediationCommandError);
+      expect(JSON.parse(readFileSync(capture, "utf8"))).toEqual({ pin: integrity });
+      const remediationDirectories = readdirSync(workingDirectory);
+      expect(remediationDirectories).toHaveLength(1);
+      expect(
+        readdirSync(path.join(workingDirectory, remediationDirectories[0]!)),
+      ).not.toContainEqual(expect.stringMatching(/^nemoclaw-reviewed-npm-pack-/));
+    },
+  );
+
   it.each(["openclaw@2026.3.11", "openclaw@2026.6.10", "openclaw@2026.7.1"])(
     "rejects retired core archive %s before starting remediation (#13594)",
     (packageSpec) => {

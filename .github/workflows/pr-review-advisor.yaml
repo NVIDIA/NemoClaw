@@ -37,6 +37,11 @@ on:
         required: false
         type: string
         default: main
+      publish_comment:
+        description: Publish advisor link comment on the target PR after verifying green CI / Pull Request checks
+        required: false
+        type: boolean
+        default: false
 # Each job declares its own privilege domain. In particular, no model-bearing
 # job can write to a pull request, and the publisher never receives the model
 # credential or the untrusted PR worktree.
@@ -56,6 +61,7 @@ jobs:
       endsWith(github.event.workflow_run.display_title, ' gate true')))
       }}
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     runs-on: ubuntu-24.04
@@ -64,6 +70,7 @@ jobs:
       pr_number: ${{ steps.target.outputs.pr_number || steps.manual-target.outputs.pr_number }}
       head_sha: ${{ steps.target.outputs.head_sha || steps.manual-target.outputs.head_sha }}
       base_sha: ${{ steps.target.outputs.base_sha || steps.manual-target.outputs.base_sha }}
+      publish_verified: ${{ steps.target.outputs.publish_verified || steps.manual-target.outputs.publish_verified }}
     steps:
       - name: Resolve checked PR revision
         id: target
@@ -94,7 +101,7 @@ jobs:
              if length == 1 then .[0] else error("CI run must identify one open PR") end' \
             <<< "$pulls")"
           jq -r --arg base_sha "$run_base_sha" \
-            '"pr_number=\(.number)\nhead_sha=\(.head.sha)\nbase_sha=\($base_sha)"' \
+            '"pr_number=\(.number)\nhead_sha=\(.head.sha)\nbase_sha=\($base_sha)\npublish_verified=true"' \
             <<< "$target" >> "$GITHUB_OUTPUT"
       - name: Resolve manual review revision
         id: manual-target
@@ -103,12 +110,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INPUT_BASE_REF: ${{ inputs.base_ref }}
           INPUT_HEAD_REF: ${{ inputs.head_ref }}
+          PUBLISH_COMMENT: ${{ inputs.publish_comment }}
           TARGET_BASE: ${{ inputs.target_base }}
           TARGET_PR: ${{ inputs.target_pr }}
           TARGET_REPO: ${{ inputs.target_repo }}
           WORKFLOW_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          publish_verified="false"
           if [[ -n "$TARGET_REPO" || -n "$TARGET_PR" ]]; then
             [[ -n "$TARGET_REPO" && "$TARGET_PR" =~ ^[1-9][0-9]*$ ]] || {
               echo "Manual PR analysis requires target_repo and a positive target_pr" >&2
@@ -137,8 +146,39 @@ jobs:
             echo "Manual Advisor refs must resolve to full SHAs" >&2
             exit 1
           }
-          printf 'pr_number=%s\nhead_sha=%s\nbase_sha=%s\n' \
-            "$pr_number" "$head_sha" "$base_sha" >> "$GITHUB_OUTPUT"
+          if [[ "$PUBLISH_COMMENT" == "true" ]]; then
+            [[ "$TARGET_REPO" == "$GITHUB_REPOSITORY" && -n "$pr_number" ]] || {
+              echo "publish_comment requires a target_pr in $GITHUB_REPOSITORY" >&2
+              exit 1
+            }
+            expected_title="CI PR #${pr_number} head ${head_sha} base ${base_sha} gate true"
+            runs="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/pr.yaml/runs" \
+              -f event=pull_request -f "head_sha=$head_sha" -f per_page=20)"
+            matched_run_ids="$(jq -r --arg title "$expected_title" \
+              '.workflow_runs[] | select(.path == ".github/workflows/pr.yaml" and .display_title == $title) | .id' \
+              <<< "$runs")"
+            while IFS= read -r run_id; do
+              [[ -n "$run_id" ]] || continue
+              if jq -e --argjson id "$run_id" \
+                '.workflow_runs[] | select(.id == $id and .status == "completed" and .conclusion == "success")' \
+                <<< "$runs" >/dev/null; then
+                publish_verified="true"
+                break
+              fi
+              jobs="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" -f per_page=100)"
+              if jq -e '.jobs[] | select(.name == "checks" and .status == "completed" and .conclusion == "success")' \
+                <<< "$jobs" >/dev/null; then
+                publish_verified="true"
+                break
+              fi
+            done <<< "$matched_run_ids"
+            [[ "$publish_verified" == "true" ]] || {
+              echo "publish_comment requires a green CI / Pull Request checks gate for $expected_title" >&2
+              exit 1
+            }
+          fi
+          printf 'pr_number=%s\nhead_sha=%s\nbase_sha=%s\npublish_verified=%s\n' \
+            "$pr_number" "$head_sha" "$base_sha" "$publish_verified" >> "$GITHUB_OUTPUT"
 
   discover-specialists:
     name: Discover review specialists and collect GitHub context
@@ -393,14 +433,14 @@ jobs:
       - name: Install OpenShell
         id: install-openshell
         run: |
-          env -u GITHUB_TOKEN -u GH_TOKEN -u PR_REVIEW_ADVISOR_API_KEY \
+          env -u GITHUB_TOKEN -u GH_TOKEN -u PR_REVIEW_ADVISOR_API_KEY -u OPENROUTER_API_KEY \
             NEMOCLAW_NON_INTERACTIVE=1 \
             bash "$ADVISOR_DIR/scripts/install-openshell.sh"
 
       - name: Run advisor specialist lifecycle
         id: specialist-analysis
         env:
-          OPENAI_API_KEY: ${{ secrets.PR_REVIEW_ADVISOR_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: node --no-warnings "$ADVISOR_DIR/tools/pr-review-advisor/specialist-lifecycle.mts" analysis
 
       - name: Preserve specialist failure status
@@ -525,7 +565,7 @@ jobs:
       ADVISOR_DIR: ${{ github.workspace }}/advisor
       EXPECTED_HEAD_SHA: ${{ needs.require-green-checks.outputs.head_sha }}
       EXPECTED_BASE_SHA: ${{ needs.require-green-checks.outputs.base_sha }}
-      COORDINATOR_REQUIRED_CHECKS: ${{ github.event_name == 'workflow_run' && 'pass' || 'pending' }}
+      COORDINATOR_REQUIRED_CHECKS: ${{ (github.event_name == 'workflow_run' || needs.require-green-checks.outputs.publish_verified == 'true') && 'pass' || 'pending' }}
       PR_NUMBER: ${{ needs.require-green-checks.outputs.pr_number }}
       TARGET_REPO: ${{ github.event_name == 'workflow_run' && github.repository || inputs.target_repo || github.repository }}
     steps:
@@ -588,7 +628,7 @@ jobs:
   publish:
     name: Publish advisor link
     needs: [require-green-checks, review-specialists, advisor-blockers, coordinator-shadow]
-    if: ${{ always() && github.event_name == 'workflow_run' && needs.review-specialists.result == 'success' }}
+    if: ${{ always() && (github.event_name == 'workflow_run' || needs.require-green-checks.outputs.publish_verified == 'true') && needs.review-specialists.result == 'success' }}
     # Publication is best-effort and still runs when the blocker gate is red.
     continue-on-error: true
     permissions:

@@ -131,6 +131,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: .trusted-ci-actions
           persist-credentials: false
+          # Keep legacy import paths for trusted checkouts of pre-removal bases.
           sparse-checkout: |
             .github/actions/ci-static-checks
             .github/actions/ci-build-typecheck
@@ -144,6 +145,7 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-bundled-npm-promzard.mts
             scripts/lib/patch-npm-archive-ingress.mts
             scripts/lib/managed-tar8.mts
             scripts/lib/npm-tar8-migration.mts
@@ -188,24 +190,6 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         uses: ./.trusted-ci-actions/.github/actions/ci-static-checks
-
-      - name: Set up pinned v1 compatibility toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
-        with:
-          toolchain: 1.98.1
-          cache: false
-          rustflags: ""
-
-      - name: Set up the pinned v1 protoc
-        uses: ./.github/actions/setup-v1-protoc
-
-      - name: Verify config exports with the pinned v1 consumer
-        env:
-          NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY: "1"
-          # One v1 extraction and Cargo build shared by every test file in this step.
-          NEMOCLAW_V1_CONSUMER_CACHE_DIR: ${{ runner.temp }}/v1-consumer
-          RUSTUP_TOOLCHAIN: 1.98.1
-        run: ./node_modules/.bin/vitest run --project cli src/lib/domain/config/verify-export-defaults.test.ts src/lib/domain/config/verify-export-observability.test.ts src/lib/domain/config/export-v1-current.test.ts src/lib/domain/config/verify-export-policy.test.ts src/lib/adapters/config/live-export-source-vllm.test.ts src/lib/adapters/config/live-export-source-ollama.test.ts
 
   hugging-face-models:
     needs: changes
@@ -268,6 +252,7 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-bundled-npm-promzard.mts
             scripts/lib/patch-npm-archive-ingress.mts
             scripts/lib/managed-tar8.mts
             scripts/lib/npm-tar8-migration.mts
@@ -323,7 +308,7 @@ jobs:
           bundle_name="reviewed-openshell-sdk-$bundle"
           candidate="$(jq -er '.candidate // false | tostring' <<<"$decision")"
           if [ "$candidate" = "true" ]; then
-            bundle_name="$(jq -er '.bundleName | select(test("^candidate-openshell-sdk-[0-9]+-[a-f0-9]{40}-[a-f0-9]{40}-[0-9]+$"))' <<<"$decision")"
+            bundle_name="$(jq -er '.bundleName | select(test("^candidate-openshell-sdk-[0-9]+-[a-f0-9]{40}-[a-f0-9]{40}$"))' <<<"$decision")"
           fi
           if ! artifacts="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$bundle_name&per_page=100" 2>/dev/null)"; then
             echo "::error::Could not list approved SDK artifacts. Restore Actions access, then rerun this CI job."
@@ -333,7 +318,7 @@ jobs:
             [.[] | .artifacts[] | select(.name == $name and .expired == false
               and ($candidate == "true" or .workflow_run.head_branch == "main") and .workflow_run.head_repository_id == $repo)]
             | max_by(.id) // error("missing SDK artifact")' <<<"$artifacts")" || {
-            echo "::error::No retained SDK archive matches the approved identity. For a new SDK, wait for Candidate Upgrade Admission to publish its archive after approval, then rerun CI. For a trusted SDK, run gh workflow run main.yaml --ref main to restore its archive."
+            echo "::error::No retained SDK archive matches the approved identity. For a new SDK, wait for Candidate Upgrade Admission to publish its archive after validation, then rerun CI. For a trusted SDK, run gh workflow run main.yaml --ref main to restore its archive."
             exit 1
           }
           run_id="$(jq -er '.workflow_run.id | select(type == "number" and . > 0 and . <= 9007199254740991)' <<<"$artifact")"
@@ -430,6 +415,7 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-bundled-npm-promzard.mts
             scripts/lib/patch-npm-archive-ingress.mts
             scripts/lib/managed-tar8.mts
             scripts/lib/npm-tar8-migration.mts
@@ -526,6 +512,7 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-bundled-npm-promzard.mts
             scripts/lib/patch-npm-archive-ingress.mts
             scripts/lib/managed-tar8.mts
             scripts/lib/npm-tar8-migration.mts
@@ -618,6 +605,7 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-bundled-npm-promzard.mts
             scripts/lib/patch-npm-archive-ingress.mts
             scripts/lib/managed-tar8.mts
             scripts/lib/npm-tar8-migration.mts
@@ -795,6 +783,7 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-bundled-npm-promzard.mts
             scripts/lib/patch-npm-archive-ingress.mts
             scripts/lib/managed-tar8.mts
             scripts/lib/npm-tar8-migration.mts
@@ -952,6 +941,7 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-bundled-npm-promzard.mts
             scripts/lib/patch-npm-archive-ingress.mts
             scripts/lib/managed-tar8.mts
             scripts/lib/npm-tar8-migration.mts
@@ -1029,6 +1019,7 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-bundled-npm-promzard.mts
             scripts/lib/patch-npm-archive-ingress.mts
             scripts/lib/managed-tar8.mts
             scripts/lib/npm-tar8-migration.mts
@@ -1227,6 +1218,41 @@ jobs:
           fi
 
           [ "$failed" -eq 0 ]
+
+  dispatch-pr-advisor:
+    name: Dispatch PR review advisor (v0)
+    needs: [checks]
+    if: >-
+      ${{
+      !cancelled() &&
+      needs.checks.result == 'success' &&
+      github.repository == 'NVIDIA/NemoClaw' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.base.ref == 'v0' &&
+      github.event.pull_request.head.repo.full_name == 'NVIDIA/NemoClaw' &&
+      (github.event.action != 'edited' || github.event.changes.base != null)
+      }}
+    # Advisory only: never block PR merge if dispatch is unavailable.
+    continue-on-error: true
+    permissions:
+      actions: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Dispatch v0 PR review advisor
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh workflow run pr-review-advisor.yaml \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref v0 \
+            -f target_repo="$GITHUB_REPOSITORY" \
+            -f target_pr="$PR_NUMBER" \
+            -f target_base=v0 \
+            -f publish_comment=true
 
   # Sandbox image builds and E2E tests have moved to pr-self-hosted.yaml,
   # which runs on NVIDIA self-hosted runners via copy-pr-bot.

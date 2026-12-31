@@ -3,9 +3,8 @@
 
 import { managedStartupE2eProfile } from "../../../scripts/checks/generate-managed-startup-profile-fixture.mts";
 import { encodeManagedStartupProfile } from "../../../src/lib/onboard/managed-startup/profile.ts";
-import type { V1ParseSummary } from "../../support/v1-parse-consumer.ts";
 import { V1_IMAGE_REF_PLACEHOLDER } from "../../../src/lib/domain/config/export-document.ts";
-import type { ConfigExportDocument } from "../fixtures/phases/config-export-validation.ts";
+import type { ConfigExportDocument } from "../live/config-export/config-export-validation.ts";
 import type { NemoClawInstance } from "../fixtures/phases/onboarding.ts";
 import type { NemoClawInstanceManifest } from "../registry/types.ts";
 
@@ -19,17 +18,6 @@ export const POLICY = {
       binaries: [{ path: "/usr/bin/openclaw" }],
     },
   },
-};
-export const PINNED_CONSUMER_EVIDENCE: V1ParseSummary = {
-  revision: "d1d0c87e535f9c757f47dde6ee157e9859dd91fd",
-  sandboxes: {
-    sandbox: {
-      harnessKind: "nvidia.fabric.openclaw",
-      imageRef: V1_IMAGE_REF_PLACEHOLDER,
-      integrationRefs: [],
-    },
-  },
-  integrations: {},
 };
 
 export function manifest(
@@ -56,16 +44,64 @@ export function manifest(
   };
 }
 
+const SEARCH_ENDPOINTS = {
+  brave: "https://api.search.brave.com",
+  tavily: "https://api.tavily.com",
+} as const;
+
+/** The search API definition an export writes for each provider. */
+function searchApi(provider: "brave" | "tavily") {
+  return provider === "brave"
+    ? {
+        kind: "api",
+        endpoints: [SEARCH_ENDPOINTS.brave],
+        credential: { env: "BRAVE_API_KEY" },
+        sandboxEnv: "BRAVE_API_KEY",
+        authStyle: "header",
+        headerName: "X-Subscription-Token",
+        rules: ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"].map((method) => ({
+          allow: { method, path: "/**" },
+        })),
+      }
+    : {
+        kind: "api",
+        endpoints: [SEARCH_ENDPOINTS.tavily],
+        credential: { env: "TAVILY_API_KEY" },
+        sandboxEnv: "TAVILY_API_KEY",
+        rules: [
+          { allow: { method: "POST", path: "/search" } },
+          { allow: { method: "POST", path: "/extract" } },
+        ],
+      };
+}
+
 export function document(
   overrides: {
     model?: string;
     credentialReference?: string;
-    gatewayEndpoint?: string;
+    gatewayPort?: number;
+    dashboardPort?: number;
     agent?: "openclaw" | "hermes";
     searchProvider?: "brave" | "tavily";
   } = {},
 ): ConfigExportDocument {
-  const gatewayEndpoint = overrides.gatewayEndpoint ?? "http://127.0.0.1:8080";
+  const agent = overrides.agent ?? "openclaw";
+  const settings =
+    agent === "openclaw"
+      ? {
+          interfaces: { dashboard: { port: overrides.dashboardPort ?? 18_789 } },
+          ...(overrides.searchProvider
+            ? {
+                plugins: {
+                  external: {
+                    paths: [`/sandbox/plugins/${overrides.searchProvider}`],
+                    entries: { [overrides.searchProvider]: { enabled: true } },
+                  },
+                },
+              }
+            : {}),
+        }
+      : { interfaces: { terminal: { port: 9119 } } };
   return {
     apiVersion: "nemoclaw.nvidia.com/v1alpha1",
     kind: "NemoClawConfig",
@@ -76,8 +112,10 @@ export function document(
     spec: {
       gateway: {
         management: "managed",
-        runtime: { provider: "docker" },
-        endpoint: gatewayEndpoint,
+        target: { docker: { port: overrides.gatewayPort ?? 8080 } },
+        ...(overrides.searchProvider
+          ? { config: { "openshell.drivers.docker": { allow_driver_config: true } } }
+          : {}),
       },
       inferenceProviders: {
         "hosted-compatible-endpoint": {
@@ -90,11 +128,7 @@ export function document(
       ...(overrides.searchProvider
         ? {
             integrations: {
-              [`${overrides.searchProvider}-search`]: {
-                kind: "webSearch",
-                provider: overrides.searchProvider,
-                credential: { env: `${overrides.searchProvider.toUpperCase()}_API_KEY` },
-              },
+              [`${overrides.searchProvider}-search`]: searchApi(overrides.searchProvider),
             },
           }
         : {}),
@@ -102,10 +136,10 @@ export function document(
         sandbox: {
           image: { ref: V1_IMAGE_REF_PLACEHOLDER },
           network: { policy: { explicit: POLICY } },
-          harness: { kind: `nvidia.fabric.${overrides.agent ?? "openclaw"}` },
+          harness: { kind: `nvidia.fabric.${agent}`, settings },
           agent: {
             name: "primary",
-            ...(overrides.agent === "hermes" ? { auth: { method: "api-key" } } : {}),
+            ...(agent === "hermes" ? { auth: { method: "api-key" } } : {}),
             ...(overrides.searchProvider
               ? { integrationRefs: [`${overrides.searchProvider}-search`] }
               : {}),
@@ -154,30 +188,6 @@ export function sourceProfile(agent: "openclaw" | "hermes", provider?: "brave" |
     },
   });
   return encodeManagedStartupProfile(profile);
-}
-
-export function searchConsumerEvidence(
-  agent: "openclaw" | "hermes",
-  search: {
-    provider: "brave" | "tavily";
-    credentialReference: string;
-    integrationRefs?: readonly string[];
-  },
-): V1ParseSummary {
-  const integration = `${search.provider}-search`;
-  return {
-    ...PINNED_CONSUMER_EVIDENCE,
-    sandboxes: {
-      sandbox: {
-        harnessKind: `nvidia.fabric.${agent}`,
-        imageRef: V1_IMAGE_REF_PLACEHOLDER,
-        integrationRefs: [...(search.integrationRefs ?? [integration])],
-      },
-    },
-    integrations: {
-      [integration]: { provider: search.provider, credentialReference: search.credentialReference },
-    },
-  };
 }
 
 export const SECRET = "fixture-secret-value";

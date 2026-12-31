@@ -11,6 +11,20 @@
       "fast": [
         "test/onboarding/brave-search-integration.test.ts",
         "test/e2e/support/brave-search-isolation.test.ts",
+        "src/lib/domain/config/export-document.test.ts",
+        "test/e2e/support/workflow-plan.test.ts"
+      ]
+    },
+    {
+      "live": "test/e2e/live/tavily-search-export.test.ts",
+      "liveSources": [
+        "test/e2e/live/tavily-search-export-helpers.ts",
+        "test/e2e/fixtures/tavily-backend.ts"
+      ],
+      "fast": [
+        "test/onboarding/tavily-search-integration.test.ts",
+        "test/e2e/support/tavily-search-export.test.ts",
+        "src/lib/domain/config/export-document.test.ts",
         "test/e2e/support/workflow-plan.test.ts"
       ]
     },
@@ -211,6 +225,8 @@
       "live": "test/e2e/live/inference-routing.test.ts",
       "liveSources": [
         "test/e2e/live/inference-routing-helpers.ts",
+        "test/e2e/live/https-pin-compatible-server.ts",
+        "test/e2e/live/runtime-identity-oauth-server.ts",
         "test/e2e/live/openclaw-admin-scope.ts",
         "test/e2e/fixtures/admin-approval-connect.ts",
         "test/e2e/fixtures/admin-approval-connect.sh"
@@ -227,6 +243,7 @@
         "nemoclaw/src/blueprint/runtime-identity.test.ts",
         "src/lib/onboard/inference-providers/compatible-endpoint-gateway-route.test.ts",
         "test/onboarding/blueprint-runtime-identity-lifecycle.test.ts",
+        "test/e2e/support/mcp-bridge-https-diagnostics.test.ts",
         "test/e2e/support/hosted-inference.test.ts",
         "test/e2e/support/onboard-timeout-contract.test.ts",
         "test/onboarding/onboard-inference-gateway-scope.test.ts",
@@ -238,7 +255,10 @@
     },
     {
       "live": "test/e2e/live/inference-routing-provider-smoke.test.ts",
-      "liveSources": ["test/e2e/live/inference-routing-credential-scan.ts"],
+      "liveSources": [
+        "test/e2e/live/inference-routing-credential-scan.ts",
+        "test/e2e/live/config-export/config-export-inference-hosted.ts"
+      ],
       "fast": [
         "test/agents/openclaw/runtime/provider-placeholder-refresh.test.ts",
         "test/generation/generate-native-hosted-config.test.ts",
@@ -339,8 +359,13 @@
     },
     {
       "live": "test/e2e/live/network-policy.test.ts",
-      "liveSources": ["test/e2e/live/restricted-onboard-helpers.ts"],
+      "liveSources": [
+        "test/e2e/live/config-export/config-export-sandbox-policy.ts",
+        "test/e2e/live/restricted-onboard-helpers.ts"
+      ],
       "fast": [
+        "test/e2e/support/config-export-sandbox-policy.test.ts",
+        "test/e2e/support/workflow-plan.test.ts",
         "src/commands/config/export.test.ts",
         "src/lib/adapters/config/live-export-source.test.ts",
         "src/lib/domain/config/verify-export-source.test.ts",
@@ -687,6 +712,7 @@
     {
       "live": "test/e2e/live/gpu-e2e.test.ts",
       "liveSources": [
+        "test/e2e/live/config-export/config-export-inference-local.ts",
         "test/e2e/live/gpu-e2e-helpers.ts",
         "test/e2e/live/gpu-e2e-ollama.ts",
         "test/e2e/live/hermes-cli-adapter-live.ts",
@@ -720,7 +746,10 @@
     },
     {
       "live": "test/e2e/live/hermes-discord.test.ts",
-      "liveSources": ["test/e2e/live/hermes-discord-proxy.ts"],
+      "liveSources": [
+        "test/e2e/live/config-export/config-export-hermes.ts",
+        "test/e2e/live/hermes-discord-proxy.ts"
+      ],
       "fast": [
         "src/lib/messaging/channels/discord/credential-injection.test.ts",
         "src/lib/onboard/messaging-policy-presets.test.ts",
@@ -741,12 +770,17 @@
     {
       "live": "test/e2e/live/hermes-e2e.test.ts",
       "liveSources": [
+        "test/e2e/live/config-export/config-export-hermes.ts",
+        "test/e2e/live/config-export/config-export-sandbox-policy.ts",
         "test/e2e/fixtures/hermes-switchyard-boundary.ts",
+        "test/e2e/fixtures/hermes-tooling-config-export-live.ts",
         "test/e2e/live/hermes-cli-adapter-live.ts",
         "test/e2e/live/hermes-e2e-phases.ts",
         "test/e2e/live/hermes-skill-lifecycle.ts"
       ],
       "fast": [
+        "test/e2e/support/config-export-sandbox-policy.test.ts",
+        "test/e2e/support/config-export-tooling-e2e.test.ts",
         "test/e2e/support/hermes-switchyard-boundary.test.ts",
         "test/e2e/support/gateway-extra-provider-profile.test.ts",
         "test/agents/hermes/hermes-switchyard-judge-preflight.test.ts",
@@ -773,7 +807,8 @@
       "liveSources": [
         "test/e2e/fixtures/hermes-nvidia-recovery.ts",
         "test/e2e/live/hermes-inference-switch-helpers.ts",
-        "test/e2e/live/public-nvidia-switch-provider.ts"
+        "test/e2e/live/public-nvidia-switch-provider.ts",
+        "test/e2e/live/config-export/config-export-inference-hosted.ts"
       ],
       "fast": [
         "test/e2e/support/hermes-nvidia-recovery.test.ts",
@@ -855,6 +890,7 @@
         "test/e2e/support/mcp-bridge-hermes-http.test.ts",
         "test/e2e/support/mcp-bridge-onboard-env.test.ts",
         "test/e2e/support/mcp-bridge-reliability.test.ts",
+        "test/e2e/support/cloudflared-public-tunnel.test.ts",
         "test/e2e/support/retry-policy.test.ts",
         "test/e2e/support/mcp-bridge-sandbox.test.ts",
         "test/e2e/support/mcp-bridge-tool-discovery.test.ts",
@@ -870,7 +906,8 @@
         "test/e2e/support/managed-image-activation-diagnostics.test.ts",
         "test/e2e/support/openclaw-stopped-recovery.test.ts",
         "test/security/admin-approval-helper.test.ts",
-        "test/e2e/support/openclaw-owner-diagnostic.test.ts"
+        "test/e2e/support/openclaw-owner-diagnostic.test.ts",
+        "test/e2e/support/mcp-bridge-deepagents-policy.test.ts"
       ]
     },
     {
@@ -970,6 +1007,7 @@
         "test/e2e/support/inference-switch-workflow-boundary.test.ts",
         "test/e2e/support/managed-image-receipt.test.ts",
         "test/e2e/support/openclaw-inference-switch-baseline.test.ts",
+        "test/e2e/support/openclaw-owner-diagnostic.test.ts",
         "test/e2e/support/openclaw-inference-switch-helpers.test.ts",
         "test/e2e/support/public-nvidia-switch-provider.test.ts",
         "test/security/admin-approval-helper.test.ts",
@@ -979,8 +1017,13 @@
     },
     {
       "live": "test/e2e/live/openclaw-skill-cli.test.ts",
+      "liveSources": [
+        "test/e2e/fixtures/openclaw-tooling-config-export-live.ts"
+      ],
       "fast": [
         "src/lib/actions/sandbox/skill-install.test.ts",
+        "test/cli/config-export-tooling-e2e.test.ts",
+        "test/e2e/support/config-export-tooling-e2e.test.ts",
         "test/e2e/support/e2e-cleanup-resources.test.ts",
         "test/e2e/support/e2e-clients.test.ts"
       ]
@@ -1277,6 +1320,7 @@
     {
       "live": "test/e2e/live/registry-targets.test.ts",
       "liveSources": [
+        "test/e2e/live/config-export/config-export-validation.ts",
         "test/e2e/live/cloud-experimental-check-list.ts",
         "test/e2e/live/cloud-experimental-checks.ts",
         "test/e2e/live/deepagents-observability-contract.ts",
@@ -1285,14 +1329,17 @@
         "test/e2e/live/run-plan.ts"
       ],
       "fast": [
+        "test/e2e/support/config-export-ollama-proxy-image.test.ts",
         "test/e2e/support/e2e-live-registry-discovery.test.ts",
         "test/e2e/support/e2e-matrix.test.ts",
+        "test/e2e/support/e2e-phase-config-export-host-mount.test.ts",
         "test/e2e/support/e2e-phase-config-export-validation.test.ts",
         "test/e2e/support/e2e-phase-onboarding.test.ts",
         "test/e2e/support/e2e-progress-fixture.test.ts",
         "test/e2e/support/e2e-progress-outcome.test.ts",
         "test/e2e/support/e2e-semantic-phase-check.test.ts",
         "test/e2e/support/deepagents-observability-contract.test.ts",
+        "test/e2e/support/hermes-config-export-live.test.ts",
         "test/e2e/support/onboard-timeout-contract.test.ts",
         "test/e2e/support/platform-parity-cloud-experimental.test.ts",
         "test/e2e/support/workflow-plan.test.ts",

@@ -525,7 +525,10 @@ jobs:
 
       - name: Exercise a portable launch through chat and permission restoration
         env:
-          NVIDIA_INFERENCE_API_KEY: ${{ secrets.NVIDIA_INFERENCE_API_KEY }}
+          NVIDIA_INFERENCE_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          NEMOCLAW_ENDPOINT_URL: "https://openrouter.ai/api/v1"
+          NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b"
+          NEMOCLAW_COMPAT_MODEL: "nvidia/nemotron-3-ultra-550b-a55b"
         run: >-
           npx tsx tools/e2e/live-vitest-invocation.mts run
           --test-path test/e2e/live/full-e2e.test.ts

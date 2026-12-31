@@ -668,7 +668,7 @@ export async function dispatchCli(argv: string[] = process.argv.slice(2)): Promi
     argv.length === 0 ||
     argv.includes("--help") ||
     argv.includes("-h") ||
-    argv.includes("--version") ||
+    argv[0] === "--version" ||
     argv[0] === "--dump-commands" ||
     argv[0] === "--dump-command-flags" ||
     argv[0] === "version" ||

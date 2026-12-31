@@ -1,6 +1,61 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+export const HERMES_TOOL_GATEWAY_PROVIDER_PROFILE_TYPE = "nemoclaw-hermes-tool-gateway-v1" as const;
+export const HERMES_TOOL_GATEWAY_REFRESH_CREDENTIAL_ENV =
+  "NEMOCLAW_HERMES_TOOL_GATEWAY_REFRESH_TOKEN" as const;
+
+export const HERMES_TOOL_GATEWAY_PRESETS = [
+  {
+    name: "nous-web",
+    label: "Web search/extract",
+    description: "Firecrawl via Nous managed gateway",
+    defaultSelected: true,
+  },
+  {
+    name: "nous-image",
+    label: "Image generation",
+    description: "FAL queue via Nous managed gateway",
+    defaultSelected: true,
+  },
+  {
+    name: "nous-audio",
+    label: "Audio TTS/STT",
+    description: "OpenAI-compatible audio via Nous managed gateway",
+    defaultSelected: true,
+  },
+  {
+    name: "nous-browser",
+    label: "Cloud browser",
+    description: "Browser Use via Nous managed gateway",
+    defaultSelected: true,
+  },
+  {
+    name: "nous-code",
+    label: "Managed code execution",
+    description: "Modal via Nous managed gateway",
+    defaultSelected: false,
+  },
+] as const;
+export type HermesToolGatewayPresetDescriptor = (typeof HERMES_TOOL_GATEWAY_PRESETS)[number];
+export type HermesToolGatewayPreset = HermesToolGatewayPresetDescriptor["name"];
+
+export const HERMES_TOOL_GATEWAY_PRESET_IDS: readonly HermesToolGatewayPreset[] = Object.freeze(
+  HERMES_TOOL_GATEWAY_PRESETS.map((preset) => preset.name),
+);
+
+export const HERMES_TOOL_GATEWAY_PRESET_NAMES: ReadonlySet<string> = new Set<string>(
+  HERMES_TOOL_GATEWAY_PRESET_IDS,
+);
+
+export function isHermesToolGatewayPreset(value: unknown): value is HermesToolGatewayPreset {
+  return typeof value === "string" && HERMES_TOOL_GATEWAY_PRESET_NAMES.has(value);
+}
+
+export function deriveHermesToolGatewayProviderName(sandboxName: string): string {
+  return `${sandboxName}-hermes-tool-gateway`;
+}
+
 export type McpCredentialTarget = {
   server: string;
   url: string;

@@ -15,6 +15,7 @@ const repository = "NVIDIA/NemoClaw";
 const runId = "7744";
 const runAttempt = "2";
 const cohort = `ghrun-${runId}-${runAttempt}`;
+const repoRoot = path.resolve(import.meta.dirname, "../..");
 
 type Candidate = {
   agent: (typeof publicationAgents)[number];
@@ -34,11 +35,20 @@ type PromotionResult = {
   calls: string[];
   cohortContract: Record<string, unknown> | null;
   platformContracts: Record<string, Record<string, unknown>>;
+  sleepSeconds: number;
   status: number | null;
   stderr: string;
 };
 
+type InspectFault = {
+  referencePattern: string;
+  failures: number;
+  exitCode?: number;
+  stderr?: string;
+};
+
 type PromotionOptions = {
+  inspectFault?: InspectFault;
   mutate?: CandidateMutation;
   publicationCohort?: string;
   releaseTag?: string;
@@ -295,6 +305,7 @@ export function runManagedImagePromotion(
   const candidateSet = path.join(root, "candidate-set.json");
   const contracts = path.join(root, "managed-image-contracts");
   fs.mkdirSync(bin);
+  fs.symlinkSync(path.join(repoRoot, "scripts"), path.join(root, "scripts"));
   fs.writeFileSync(
     path.join(bin, "docker"),
     `#!/usr/bin/env bash
@@ -370,11 +381,39 @@ if [ "\${1:-} \${2:-} \${3:-}" = "buildx imagetools create" ]; then
   fi
 elif [ "\${1:-} \${2:-} \${3:-}" = "buildx imagetools inspect" ] &&
      [ "\${5:-}" = "--raw" ]; then
+  if [ -n "\${INSPECT_FAULT_PATTERN:-}" ] && [[ "$4" == *"$INSPECT_FAULT_PATTERN"* ]]; then
+    install -d -m 0700 "$STATE_ROOT/inspect-counts"
+    count_file="$STATE_ROOT/inspect-counts/$(printf '%s' "$4" | sha256sum | awk '{print $1}')"
+    count=0
+    if [ -f "$count_file" ]; then
+      count="$(cat "$count_file")"
+    fi
+    count=$((count + 1))
+    printf '%s\n' "$count" > "$count_file"
+    if [ "$count" -le "\${INSPECT_FAULT_FAILURES:-0}" ]; then
+      if [ -n "\${INSPECT_FAULT_STDERR:-}" ]; then
+        printf '%s\n' "$INSPECT_FAULT_STDERR" >&2
+      else
+        printf 'ERROR: %s: not found\n' "$4" >&2
+      fi
+      exit "\${INSPECT_FAULT_EXIT_CODE:-1}"
+    fi
+    rm -f "$count_file"
+  fi
   cat "$(reference_path "$4")"
 fi
 `,
   );
   fs.chmodSync(path.join(bin, "docker"), 0o755);
+  const sleepLog = path.join(root, "sleeps");
+  fs.writeFileSync(
+    path.join(bin, "sleep"),
+    `#!/usr/bin/env bash
+printf '%s\n' "$1" >> "$SLEEP_LOG"
+exit 0
+`,
+    { mode: 0o755 },
+  );
   const sourceCandidates = candidates(options.releaseTag);
   const candidateValues = options.mutate ? options.mutate(sourceCandidates) : sourceCandidates;
   fs.writeFileSync(
@@ -401,10 +440,17 @@ fi
         GITHUB_RUN_ATTEMPT: runAttempt,
         GITHUB_RUN_ID: runId,
         GITHUB_SHA: revision,
+        INSPECT_FAULT_EXIT_CODE:
+          options.inspectFault?.exitCode === undefined ? "" : String(options.inspectFault.exitCode),
+        INSPECT_FAULT_FAILURES:
+          options.inspectFault === undefined ? "" : String(options.inspectFault.failures),
+        INSPECT_FAULT_PATTERN: options.inspectFault?.referencePattern ?? "",
+        INSPECT_FAULT_STDERR: options.inspectFault?.stderr ?? "",
         PATH: `${bin}:${process.env.PATH ?? ""}`,
         PUBLICATION_COHORT: options.publicationCohort ?? cohort,
         RETAIN_STALE_POINTER_ALIASES: options.retainStalePointerAliases ? "1" : "",
         RUNNER_TEMP: root,
+        SLEEP_LOG: sleepLog,
         STATE_ROOT: root,
       },
     });
@@ -437,6 +483,13 @@ fi
       cohortContract: fs.existsSync(cohortContract)
         ? (JSON.parse(fs.readFileSync(cohortContract, "utf8")) as Record<string, unknown>)
         : null,
+      sleepSeconds: fs.existsSync(sleepLog)
+        ? fs
+            .readFileSync(sleepLog, "utf8")
+            .split(/\r?\n/u)
+            .filter(Boolean)
+            .reduce((sum, value) => sum + Number(value), 0)
+        : 0,
       platformContracts,
       status: result.status,
       stderr: result.stderr,

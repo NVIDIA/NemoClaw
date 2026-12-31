@@ -266,8 +266,7 @@ Start a new shell session to refresh the cached sandbox names after creating or 
 ### `$$nemoclaw config export <sandbox>`
 
 Export a supported registered OpenClaw, Hermes, or LangChain Deep Agents Code sandbox as a credential-value-free `nemoclaw.nvidia.com/v1alpha1` `NemoClawConfig` document.
-Version 1 accepts valid empty messaging plans, including plans left after removing the last channel.
-It rejects plans that retain channels or messaging effects and writes no YAML or output file.
+Version 1 accepts valid empty messaging plans, including plans left after removing the last channel and rebuilding.
 The command reads the registry and current OpenShell state without changing the sandbox.
 It stops without writing output when required identity, policy, inference, or workload evidence is missing or inconsistent.
 If the source changes during observation, the command retries the complete observation once and stops without output if the retry also changes.
@@ -304,15 +303,30 @@ Use `--output -` to write YAML to standard output on any supported host or in a 
 $$nemoclaw config export my-assistant --output -
 ```
 
-| Option                         | Description                                                                                        |
-| ------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `--output <path>`, `-o <path>` | Required. Write YAML to a Linux file path, or use `-` for standard output.                         |
-| `--name <name>`                | Set `metadata.name`. Use at most 40 lowercase letters, digits, or hyphens, starting with a letter. |
-| `--force`                      | Replace an existing regular file. The command refuses symbolic links and other file types.         |
-| `--json`                       | Return a machine-readable result when writing a file. It cannot be combined with `--output -`.     |
+| Option                         | Description                                                                                             |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `--output <path>`, `-o <path>` | Required. Write YAML to a Linux file path, or use `-` for standard output.                              |
+| `--skills-dir <dir>`           | Copy exported sandbox skills into `<dir>/<name>/`. Defaults to `<output-stem>-skills` beside `--output`. |
+| `--name <name>`                | Set `metadata.name`. Use at most 40 lowercase letters, digits, or hyphens, starting with a letter.      |
+| `--version <tag>`              | Select the Agent Configs release that supplies the published agent image.                               |
+| `--force`                      | Replace an existing regular file or exported skills directory. Refuses symbolic links and other types.  |
+| `--json`                       | Return a machine-readable result when writing a file. It cannot be combined with `--output -`.          |
 
 Exports never contain credential values. They include credential environment-variable references only when the target configuration requires one. File output uses mode `0600`. Without `--force`, an existing destination is preserved and the command fails. With `--force`, publication checks that the existing destination is a regular file before ordinary atomic replacement.
-With `--json` and file output, the version 1 result includes `sourceSandbox`, `outputPath`, `documentDigest`, and `specDigest`.
+With `--json` and file output, the version 1 result includes `sourceSandbox`, `outputPath`, `documentDigest`, `specDigest`, and `skillsDir` when sandbox skills were exported.
+
+The exporter looks up the image digest for the sandbox's Fabric adapter in the latest published Agent Configs release.
+Prereleases are skipped.
+To choose a release explicitly, use `--version <tag>`, for example `--version v0.1.2`.
+Config export requires Agent Configs v0.1.2 or later for both explicit and automatic release selection.
+A v0.1.2 prerelease is older than v0.1.2. An older target release prevents YAML output.
+When the lookup succeeds, `image.ref` holds the published image reference and the export report records the tag on its `# release` line.
+For attached Ollama, the export also takes the `ollama-proxy` image for `services.ollama-auth.image` from the same release.
+Use the matching Agent Configs CLI bundle to deploy the YAML and pull the image.
+If automatic lookup cannot resolve an image for your adapter, the export includes an `image.ref` placeholder.
+Choose a compatible Agent Configs release that publishes an image for your adapter.
+Before planning, replace the placeholder with the full image reference and digest from that release's `version-pins.json`.
+If you specify a release and the lookup fails, the command reports the release and adapter and writes no YAML.
 
 Each export starts with a comment block, the export report, whose first line is `# nemoclaw-export-report: 1`.
 The number changes only when the report format changes incompatibly.
@@ -323,16 +337,17 @@ The report has one line for each setting the export left out, replaced with a pl
 ```
 
 - `kind` is `omitted`, `placeholder`, `changed`, or `review`.
-  A `review` line names exported values that come from the source image and may not exist in the v1 image.
+  A `review` line names an exported value, file reference, or external dependency that requires destination verification or preparation before deployment; source-image path compatibility is one such case.
 - `value` is the setting's value in the source sandbox.
 - `before` and `after` appear on `changed` lines and show the source value and its exported form.
   `after=omitted` means the export drops the field to get the same v1 behavior.
 
 The last line starts with `# gateway`.
-It records that the export reuses the source gateway port in `spec.gateway.endpoint`.
+It records that the export reuses the source gateway port in `spec.gateway.target.docker.port`.
 If the source deployment is still running, start the v1 gateway on a different, free port.
 
-The report never contains credential values or credential environment-variable names.
+The report never contains credential values.
+For a messaging channel, it names the environment variables that hold the channel's credentials.
 URL values in the report have user information, query strings, and fragments removed.
 v1 treats the report as YAML comments.
 `specDigest` covers the configuration's `spec` and is not affected by the report.
@@ -361,10 +376,6 @@ The exporter refuses sources that require host proxy credential replay.
 Experimental runtime identity is not supported by this export command.
 For its separate OpenClaw workflow, refer to [Configure Experimental Runtime Identity](/user-guide/openclaw/reference/configure-runtime-identity).
 
-The v0 command projects verified source state into the pre-release v1alpha1 YAML shape.
-Every exported sandbox carries the placeholder `image.ref`, because no v0 agent image ships Fabric.
-Replace it with a compatible v1 agent image digest before planning.
-
 If staging cleanup fails, the diagnostic identifies the temporary file and its original directory by device and inode when that evidence is available.
 The directory can have moved from the requested output location.
 Before manual removal, use `stat` to verify both identities and confirm that the temporary entry is a regular file.
@@ -375,30 +386,135 @@ Version 1 exports Docker-managed OpenClaw sandboxes and canonical managed Hermes
 Supported sandboxes use hosted external inference or the native NVIDIA hosted provider with its default endpoint, an immutable managed image, a NemoClaw-owned gateway, and an explicit representable policy.
 The exported explicit policy keeps every network rule from the source's base policy.
 It leaves out the `_provider_` entries that OpenShell composes from attached providers, because OpenShell rejects that reserved prefix and composes the entries again for the destination's providers.
+The command stops without writing output when an endpoint uses an OpenShell field that v1 doesn't accept, such as `graphql_max_body_bytes` or `credential_signing`, and names that field in the finding.
+It also stops when an operator approved an OpenShell policy-advisor grant, and names each grant's entry, host, and port.
+OpenShell lets an approved grant reach only public addresses, while an authored rule for the same host can also reach private ones, and v1 can't keep that limit.
+Writing the grant as an authored rule would allow more than the source, and leaving it out would drop access that the source has.
 It also leaves out `filesystem_policy`, `process`, and `landlock`, because they describe the source image's user and paths.
 v1 applies OpenShell defaults to sections that an explicit policy omits.
 The export report lists each omitted entry and section, and flags the network-rule binaries as source-image paths to review.
-OpenClaw exports for attached Ollama with a managed proxy and the fixed managed vLLM profile include a named service whose `image` is the placeholder `REPLACE-ME@sha256:` followed by 64 zeros.
+Exports for attached Ollama with a managed proxy and for the fixed managed vLLM profile include a named service.
+The attached Ollama export becomes an `ollamaProxy` service: v1 runs its own proxy container from the `ollama-proxy` image in front of the existing Ollama daemon, and doesn't reuse the Classic proxy.
+When the release lookup finds no `ollama-proxy` pin, and for vLLM, the service's `image` is the placeholder `REPLACE-ME@sha256:` followed by 64 zeros.
 The export report lists it as `placeholder services.<name>.image`.
 Replace that value with an official, immutable, compatible v1 service image before planning.
 Other local inference and Podman exports remain deferred.
 Deep Agents export requires hosted OpenAI Completions inference and explicitly disabled automatic approval, observability, and web search.
-It emits the `nvidia.fabric.langchain.deepagents` harness, the placeholder `image.ref`, and one `agent`.
+It emits the `nvidia.fabric.langchain.deepagents` harness and one `agent`.
 The command rejects other Deep Agents settings instead of omitting them.
-When a managed OpenClaw sandbox uses Brave Search, the export includes its `webSearch` integration and the `BRAVE_API_KEY` environment-variable reference, never the key.
-Managed OpenClaw and Hermes sources can also export Tavily with a `tavily-search` integration, the `TAVILY_API_KEY` reference, and a grant for the primary agent.
+When a managed OpenClaw sandbox uses Brave Search, the export writes a `brave-search` integration of `kind: api` for `https://api.search.brave.com` with the `BRAVE_API_KEY` environment-variable reference, never the key.
+Managed OpenClaw and Hermes sources can also export Tavily as a `tavily-search` integration of `kind: api` for `https://api.tavily.com` with the `TAVILY_API_KEY` reference.
+Only the primary agent references the integration.
+Its `rules` keep the requests that the source's provider profile allowed: Brave's read-write methods on every path, or Tavily's `POST /search` and `POST /extract`.
+An OpenClaw export also loads the provider's search plugin from a volume named `openclaw-plugins-` followed by the document's `metadata.uid`, mounted read-only at `/sandbox/plugins`, and allows driver configuration on the managed gateway.
+Each export names its own volume, because OpenShell admits a volume for one workspace and v1 names each deployment's workspace from its UID.
+The v1 OpenClaw image doesn't include the plugin, so the export report asks you to prepare that volume before apply and notes that v1 can't pin OpenClaw's search provider.
 Export verifies the source's provider and profile binding, including the Hermes-specific `tavily-hermes-v1` profile.
 Missing or mismatched search evidence prevents publication.
 Disabled search remains ungranted.
 Hermes with Brave and search-enabled Deep Agents sources remain unsupported.
-The export leaves out settings that have no confirmed v1 equivalent and lists each one in the export report.
-These are the managed proxy, the context-window, reasoning, and reasoning-effort settings, the heartbeat, tool disclosure, OpenClaw OTLP observability, and the OpenClaw and Hermes interface settings.
+For OpenClaw and Hermes sandboxes, the export copies each enabled user-supplied skill into a fresh `<skills-dir>/<name>/` folder (defaulting to `<output-stem>-skills` beside `--output`, or `--skills-dir <dir>` when writing to stdout; an existing skills folder is refused) using the same transfer safety checks as `$$nemoclaw <sandbox> download` (refusing symbolic links and special files), writes a single `{ folder: /sandbox/skills }` entry with `duplicates: reject` under `agent.skills`, and refuses duplicate enabled skill names.
+For Hermes, export writes `agent.skills.bundled: { enabled: true }` when Classic has no bundled skills disabled (because v1 leaves Hermes built-in skills off by default), or `bundled: { exclude: [...] }` when Classic disables bundled skills.
+Unlike other workspace files (which `config export` does not copy), enabled skills are copied into that folder; the export report flags `skills.directories` for `review` so operators inspect the copied folder and mount it on a volume at `/sandbox/skills` using the volume-mounting steps in [Carrying Workspace Files Forward](https://github.com/NVIDIA/NemoClaw/blob/v1/docs/get-started/migration.md#carrying-workspace-files-forward), and records disabled skills, unresolved skill directories, and unrepresentable bundled-skill selections as `omitted`.
+The export also translates OpenClaw `tools.toolSearch` from the sandbox's `openclaw.json` (`false` stays `false`, including model-specific overrides for Nemotron 3 Ultra, Nemotron 3 Super, and Kimi K2.6; structured object forms map to `true`, falling back to `toolDisclosure` when unset), Hermes tool disclosure (`harness.settings.tools.tool_search.enabled`), and supported native tool and plugin settings (`agent.tools`, `harness.settings.tools`, `harness.settings.plugins`), skips NemoClaw-generated defaults (`tools.alsoAllow: ["bundle-mcp"]` and `/usr/local/share/nemoclaw/` compatibility plugins), and records Deep Agents progressive tool disclosure, enabled Hermes Nous tool gateways, and external or user-installed plugins as `omitted`.
+For OpenClaw and Hermes sandboxes, MCP servers registered with `$$nemoclaw <sandbox> mcp add` (without `--deny-tool` or `--trusted-private-host`) export to a `kind: api` integration with `mcp.rules` (`MCP_BRIDGE_ALLOWED_METHODS`), `agent.integrationRefs`, and `agent.mcp.servers` (`transport: streamable-http`, `exposure: harness_native`, `Authorization: Bearer ${<ENV>}`), dropping the source `mcp_bridge_*` rule from explicit policy and reporting Classic's `allowed_ips` and `max_body_bytes` fields as `changed`; servers using `--deny-tool` (which v1 `mcp.rules` cannot represent without widening access) or `--trusted-private-host`, along with hand-added remote servers, `stdio` servers, OAuth servers, legacy `mcporter` entries, and Deep Agents MCP entries, are left out with one `omitted` line per server linking v1's [Configuring MCP Servers](https://github.com/NVIDIA/NemoClaw/blob/v1/docs/agents-inference/agents.md#configuring-mcp-servers) guide.
+A sandbox with messaging channels exports each channel whole or leaves it out, and the export report names every channel.
+A managed OpenClaw or Hermes sandbox with Telegram exports the channel's native settings under `harness.settings`, and a `telegram` integration of `kind: api` for `https://api.telegram.org` with the `TELEGRAM_BOT_TOKEN` reference, never the token.
+The integration sends the token in the request path beneath `/bot<token>` and allows the `GET` and `POST` requests of the source's Telegram policy there.
+v1 cannot send the token in `/file/bot<token>` paths, so file downloads are not carried over.
+A sandbox with Discord exports the channel's native settings and a `discord` integration for `https://discord.com/api` and `wss://gateway.discord.gg` with the `DISCORD_BOT_TOKEN` reference.
+v1 allows every method beneath `/api` and no other path on `discord.com`, so the method limits of the source's Discord policy are not carried over.
+v1 names the one gateway host, so it denies a session that Discord resumes on another `*.discord.gg` host.
+v1's OpenClaw image has no Discord plugin, so an OpenClaw export loads it from the same `openclaw-plugins-` volume as a search plugin, in a folder of its own, which the operator prepares before apply as the report describes.
+Hermes with Discord is left out when the source lets every Discord user message the bot, because no v1 setting is confirmed to do that.
+A sandbox with Slack exports the channel's native settings and one integration for each of Slack's two tokens.
+The `slack` integration names `https://slack.com` with the `SLACK_BOT_TOKEN` reference, and keeps the source's `GET` and `POST` limit on that host.
+The `slack-app` integration names the Socket Mode request and its two WebSocket hosts with the `SLACK_APP_TOKEN` reference.
+The source also binds the bot token to `api.slack.com` and `hooks.slack.com`, where the bot sends no token.
+v1 takes request rules only for an integration with one endpoint, so the `slack` integration cannot name those hosts and keep the limit.
+The export adds a policy endpoint for each of them, with the source's `GET` and `POST` limit and without the token.
+Hermes posts a slash command's reply to `hooks.slack.com`.
+v1 denies that request unless the Slack entry's `binaries` name the executable that Hermes runs from in the v1 image, which the report asks you to check.
+v1 allows every method on the Socket Mode request, `slack.com/api/apps.connections.open`, where the source allowed `POST`.
+OpenClaw's Slack plugin sends the bot token in request bodies, where a v1 `kind: api` integration does not replace it.
+An OpenClaw export therefore adds one more policy endpoint, for `slack.com` under `/api`, which sets `request_body_credential_rewrite`.
+The export needs the source policy's Slack entry to hold these endpoints, and leaves Slack out when the entry is missing.
+For Hermes, the source's Slack allowlist admits a sender in direct messages and in channels, so the export writes it as both `slack.allow_from` and `slack.group_allow_from`.
+v1's OpenClaw image has no Slack plugin, so an OpenClaw export loads it from the `openclaw-plugins-` volume, as it does for Discord.
+The source image also patches the Slack plugin, so that a Slack sign-in or connection failure does not stop the OpenClaw gateway.
+With the patch, a sender who mentions the bot without being on the channel's allowlist also gets a reply that says so.
+v1's image has no such patch, and the report says so.
+A sandbox with Microsoft Teams exports the channel's native settings and a `teams` integration for `https://login.microsoftonline.com` with the `MSTEAMS_APP_PASSWORD` reference.
+The integration keeps the source's `GET` and `POST` limit on that host.
+Hermes reads the secret from `TEAMS_CLIENT_SECRET`, so its integration names that variable as `sandboxEnv`.
+For Hermes, the source's Teams allowlist admits a sender in direct messages and in channels, so the export writes it as both `allow_from` and `group_allow_from` under `platforms.teams.extra`.
+Teams sends the client secret in the body of a token request, so the export adds one policy endpoint for the tenant's paths of `login.microsoftonline.com`, which sets `request_body_credential_rewrite` and keeps the source's `GET` and `POST` limit there.
+The source also binds the secret to `login.botframework.com`, where the bot reads only the OpenID metadata and the signing keys it uses to check an incoming message.
+v1 takes request rules only for an integration with one endpoint, so the integration cannot name both hosts and keep the limit.
+The export adds a second policy endpoint for `login.botframework.com`, with the source's `GET` and `POST` limit and without the secret.
+The export needs the source policy's Teams entry to hold those two endpoints, and leaves Teams out when the entry is missing.
+It also leaves Teams out when the source names the tenant by domain, because Microsoft's token endpoint names it by ID.
+Teams delivers messages to a webhook, which the source forwards from a host port.
+The export writes that sandbox port as a `teams` entry under `serviceExposures` with `BEARER_PASSTHROUGH`, and the report asks you to route the bot's public messaging endpoint to the URL that apply reports for it.
+v1's OpenClaw image has no Teams plugin, so an OpenClaw export loads it from the `openclaw-plugins-` volume too.
+The Teams package does not hold its dependencies, and the report describes how to install them and which files to delete so that OpenClaw starts in the time NeMo Fabric allows.
+That export also sets `startup_timeout_seconds` to 75, the setting's maximum, because OpenClaw with the Teams plugin can take longer than the default 60 seconds.
+The source image patches the Teams plugin so that the agent's message tool gives the syntax of a native mention.
+v1's image has no such patch, and the report says so: unless the plugin's own hints give that syntax, the agent can write a plain `@name`, which notifies no one.
+The export quotes a string such as OpenClaw's `off`, which v1's parser would otherwise read as a boolean.
+For OpenClaw, the report lists the account's proxy and health-monitor settings, the Teams channel's health-monitor setting, and the Telegram plugin entry, which serve the source sandbox and are not carried over.
+For Hermes with Discord, the report lists the reactions setting and the recorded server ID, which are not carried over.
+For Hermes with Slack, the report lists the `rich_blocks` setting, which is not carried over.
+Pairing approvals stay in the source sandbox, so a sender without an allowlist entry pairs again on v1.
+The export leaves out WhatsApp, WeChat, Google Chat, and any channel that is not running.
+For each one, the report gives the reason, the channel's non-secret settings, and the names of its credential variables.
+The network policy endpoints that bind a provider of the source sandbox are left out for every channel.
+An exported channel keeps its other endpoints, such as Discord's CDN, and an omitted channel keeps none.
+After the export writes the YAML, run `channels stop` for each exported Telegram, Discord, or Slack channel in the source sandbox.
+`channels stop` records the channel as paused at once, but the channel keeps running until the source sandbox is rebuilt.
+`channels status` reports that record, so it does not show whether the channel has stopped.
+`channels stop` offers the rebuild.
+If you decline it, or the command runs with `NEMOCLAW_NON_INTERACTIVE=1` or without a terminal on stdin, run `$$nemoclaw <name> rebuild` yourself.
+Add `--yes` when there is no terminal.
+One rebuild applies every stop that is queued.
+Apply only after the rebuild has finished and the bot no longer answers from the source sandbox.
+Do not export again while a channel is stopped, because the export fails before the rebuild and leaves the channel out after it.
+If the export writes no YAML, leave each channel running.
+`channels stop` keeps the channel's credentials, so `channels start` can bring the channel back.
+Two deployments must not use one bot token at the same time.
+Keep a Teams channel running in the source sandbox until the bot replies from v1, because Teams delivers messages only to the bot's messaging endpoint.
+Set each credential variable of an exported channel on the applying host before apply.
+For Telegram, Discord, and Slack, v1 waits for the channel to connect during apply, so apply fails when a credential is rejected or the service is unreachable.
+For Teams, v1 waits only for the webhook listener to start, which does not use the client secret, so apply succeeds even when Microsoft rejects it.
+After apply, send the bot a message to check that it replies.
+For Teams, that reply is the only check of the client secret and of the route to the messaging endpoint.
+If apply fails or the bot does not reply, you can run the channel in the source sandbox again.
+For Telegram, Discord, or Slack, remove the v1 sandbox first, because a failed apply keeps the sandbox that it created.
+With the Agent Configs CLI, preview with `plan --destroy` and then run `destroy`, both with that deployment's state directory.
+Do not run `$$nemoclaw <name> destroy`, which deletes the source sandbox.
+The Agent Configs `destroy` deletes that deployment's sandbox files and conversation history.
+It also stops every other channel of that deployment, so return each of them to the source sandbox.
+If it refuses, follow the Agent Configs recovery steps, and keep the source channel stopped until the v1 sandbox is gone.
+Then run `channels start` in the source sandbox for every channel that you stopped for that deployment, and rebuild the sandbox once, as you did after `channels stop`.
+After the rebuild, check that each bot replies.
+Before the next apply, stop each of those channels again, rebuild the source sandbox, and check that no bot answers from it.
+For Teams, route the messaging endpoint back to the source host if you changed it, and check that the bot replies there.
+Export fails when the persisted messaging plan is malformed or belongs to another sandbox or agent.
+Export also fails when the plan differs from the plan the sandbox was built with, such as after a channel change without a rebuild.
+Rebuild the sandbox, then export again.
+The export leaves out settings that have no confirmed v1 equivalent or require manual preparation and lists each one in the export report.
+These include the managed proxy, the context-window, reasoning, and reasoning-effort settings, the heartbeat, Deep Agents progressive tool disclosure, enabled Hermes Nous tool gateways, external or user-installed plugins, OpenClaw OTLP observability, OpenClaw remote dashboard bind (`0.0.0.0`), and OpenClaw dashboard ports above `65425`.
+For OpenClaw, export writes `harness.settings.interfaces.dashboard.port` when the retained OpenClaw dashboard port is from `1024` through `65425` (OpenClaw reserves `port` through `port + 110` in v1), and v1 `apply` prints the `openclaw tui` command and dashboard token lookup; ports above `65425` and `0.0.0.0` remote bind are omitted and recorded in the report.
+For Hermes, export writes `harness.settings.interfaces.terminal.port: 9119` while keeping embedded SDK execution enabled; Classic's `dashboard.tui` flag controls browser chat rather than the native TUI, and Classic `api` and `dashboard` settings are not enabled in v1.
+The export also leaves out read-only host mounts from `--host-mount` and lists them on one `omitted hostMounts` line with each host directory, sandbox target, and `readOnly: true`.
+By default, OpenShell mounts only approved volumes or PVCs into a v1 sandbox, so ask the platform operator for storage that holds those files at the same targets.
+The export never reads files from the mounted directories.
+It stops without output when a retained mount declaration is invalid or doesn't match the form that onboarding stores.
 For hosted inference, each route keeps its model and maximum-token setting.
 A retained agent timeout is exported as `harness.runtime.timeout_seconds`.
 The command rejects a managed OpenClaw sandbox with secondary agents and produces no document.
 Secondary-agent export remains deferred until the v1 schema defines that representation.
-Hermes export fails when Hermes tool gateways are enabled.
-Export still verifies the retained Hermes interface settings before it leaves them out.
+Export still verifies the retained Hermes interface settings before mapping the native terminal.
 The retained dashboard URL must be `http://127.0.0.1:<port>` with a port from `1024` through `65535`; a retained `browserUrl` must match it.
 The registry `dashboardPort` must match the URL port, except that it may be absent for port `18789`.
 Export rejects other URL forms, invalid ports, and mismatches.
@@ -788,7 +904,11 @@ OpenClaw sessions also record the web search selection, messaging selection and 
 
 Completed onboarding sessions are not resumable. Use `--resume` only for resumable interrupted or failed sessions, not to change provider, model, agent, or sandbox recreation settings after onboarding has completed. During resume, NemoClaw reruns preflight, gateway, provider, and sandbox repair checks even when the saved session has already reached a later nonterminal onboarding phase. If the recorded session conflicts with flags you pass on the recovery run, NemoClaw exits and tells you to either rerun with the original settings or start over.
 
-An active same-name replacement is separate from ordinary onboarding-step resume. If onboarding printed `Journaled replacement` before it stopped, rerun the original onboarding command with the same target settings. The replacement can continue without an explicit `--resume` flag. Refer to [Continue an Interrupted Replacement](../manage-sandboxes/operate-sandboxes/recover-and-rebuild-sandboxes#continue-an-interrupted-replacement) for the identity checks and failure conditions.
+An active same-name replacement is separate from ordinary onboarding-step resume.
+If onboarding printed `Journaled replacement` before it stopped, ordinary journal continuation can proceed by rerunning the original onboarding command with the same target settings, without adding `--resume`.
+If onboarding instead reports `State restoration for '<name>' is incomplete.` and confirms that the original snapshot and verified replacement were preserved, resume the original session with `--resume` and the same settings.
+Keep the original snapshot and replacement; do not back up the partial replacement or discard the session with `--fresh`.
+Refer to [Continue an Interrupted Replacement](../manage-sandboxes/operate-sandboxes/recover-and-rebuild-sandboxes#continue-an-interrupted-replacement) for the original input requirements, identity checks, and failure conditions.
 
 Use `--fresh` to discard the saved onboarding session and start the wizard from the beginning. This clears stale or failed session state before NemoClaw creates a new session record. It also bypasses locally recorded sandbox base-image resolution metadata and reruns normal candidate resolution. `--fresh` takes precedence over a base-image hint carried from a rebuild, so NemoClaw does not use that recorded hint. The installer also accepts `--fresh` and forwards it to `$$nemoclaw onboard`, which skips automatic resume detection. `--resume` and `--fresh` are mutually exclusive.
 
@@ -1222,7 +1342,13 @@ For a different selection, use [the new-name workflow](../inference/manage-infer
 
 Before deleting an existing sandbox during recreation, NemoClaw transfers the complete OpenShell native home/workspace into the replacement. The transfer includes unknown files, agent configuration, history, hooks, plugins, packages, cron data, and child-agent state without consulting an agent-specific file inventory. OpenShell credential storage remains outside the transferred workspace. NemoClaw aborts recreation if the complete transfer cannot be captured or restored. If pre-delete backup fails and the source identity remains unchanged, the existing sandbox remains registered and available. If the error identifies credential-bearing content, connect to that sandbox, remove or relocate the content, then retry onboarding. The behaviour matches `$$nemoclaw <name> rebuild --force`. Set `NEMOCLAW_RECREATE_WITHOUT_BACKUP=1` to skip the transfer and start the destination with a fresh workspace.
 
-Before deletion, onboarding prints a `Journaled replacement` diagnostic with the replacement identifier, recorded OpenShell gateway, and current phase. If the process stops after this point, rerun the original onboarding command with the same target settings. The rerun continues the active replacement without requiring `--resume`. It accepts a same-name replacement only after its live identity and sandbox registry generation match the journal and it completes or verifies the recorded final handoff. A matching replacement can report not-ready after that handoff. It fails closed if the gateway, source, target, durable source registry fields, or replacement settings changed.
+Before deletion, onboarding prints a `Journaled replacement` diagnostic with the replacement identifier, recorded OpenShell gateway, and current phase.
+If the process stops after this point, ordinary journal continuation uses the original onboarding command with the same target settings and does not require `--resume`.
+The exception is a failed snapshot restore that reports `State restoration for '<name>' is incomplete.` and confirms that the original snapshot and verified replacement were preserved.
+For that failure, follow [Continue an Interrupted Replacement](../manage-sandboxes/operate-sandboxes/recover-and-rebuild-sandboxes#continue-an-interrupted-replacement) to resume the original session with `--resume` and reuse the retained snapshot and replacement.
+NemoClaw accepts a same-name replacement only after its live identity and sandbox registry generation match the journal and it completes or verifies the recorded final handoff.
+A matching replacement can report not-ready after that handoff.
+NemoClaw fails closed if the gateway, source, target, durable source registry fields, or replacement settings changed.
 
 Before creating the gateway, the wizard runs preflight checks.
 Docker is the default runtime provider. It verifies that the selected provider is reachable and prints host remediation guidance when prerequisites are missing.
@@ -2205,7 +2331,7 @@ Expected output:
 ```
 
 If a non-Portable sandbox runs an older Hermes version than this NemoClaw release expects, `status` and `connect` add an `Update` line that points to `nemohermes <name> rebuild`.
-The rebuild reuses the existing sandbox name and transfers the complete native home while OpenShell keeps credential stores under its lifecycle.
+The rebuild reuses the existing sandbox name and transfers the native home (excluding the replacement-owned and generation-local paths listed in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots), including Hermes' top-level `.cache` directory while keeping `workspace/.cache`) while OpenShell keeps credential stores under its lifecycle.
 
 Portable Hermes does not support `rebuild`.
 Replace an older Portable Hermes image through a fresh Portable onboarding run:
@@ -2273,6 +2399,11 @@ Separate gateway identities and unverified layouts retain `2770/0660` for shared
 If `openclaw doctor --fix` removes required group access, `doctor` reports a `Config permissions` warning.
 Pass `--fix` to restore the permissions selected by the existing guard without rebuilding.
 Restarting the sandbox repairs the same drift when the config tree passes its safety checks.
+
+For a registered OpenClaw sandbox using a managed Muse/vLLM profile (`vllm.dgx-spark-gb10.single.muse-glimmer-30b-nvfp4-w4a4` or `vllm.linux-amd64-nvidia.single.muse-glimmer-30b-nvfp4-w4a4`) with recorded `direct` tool disclosure, `doctor` reports an `Inference` warning labeled `Muse tool disclosure`.
+The warning notes that direct disclosure can leave too little response budget on that 32K profile and suggests running `$$nemoclaw <name> rebuild --tool-disclosure progressive`, which recreates the sandbox.
+After rebuilding, test a fresh OpenClaw chat and confirm that it generates a reply; clearing the warning alone does not establish a working reply, and the underlying generation failure remains unresolved.
+`doctor --fix` does not apply that rebuild automatically, and the warning does not make `doctor` exit nonzero.
 
 ```bash
 $$nemoclaw my-assistant doctor [--json | --fix]
@@ -3613,7 +3744,7 @@ $$nemoclaw my-assistant upload ./agent-skills/ /sandbox/.deepagents/agent/skills
 
 ### `$$nemoclaw <name> rebuild`
 
-Upgrade a sandbox to the current agent version while preserving its complete native home/workspace. The command captures that complete tree and the current OpenShell policy in private temporary handoffs, destroys the old sandbox, recreates it with the current image, and restores the complete tree.
+Upgrade a sandbox to the current agent version while preserving its native home/workspace. The command captures that tree (excluding the replacement-owned and generation-local paths listed in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots), including Hermes' top-level `.cache` directory while keeping `workspace/.cache`) and the current OpenShell policy in private temporary handoffs, destroys the old sandbox, recreates it with the current image, and restores the captured tree.
 
 <AgentOnly variant="hermes">
 
@@ -3657,9 +3788,12 @@ A sandbox onboarded with an explicit GPU opt-out (stored as `sandboxGpuMode: "0"
 If replacement onboarding returns nonzero, rebuild stops before post-create state restoration and retains recovery state.
 
 <AgentOnly variant="hermes">
-  Rebuild transfers the complete Hermes native home/workspace, including configuration and unknown
-  agent-written paths. NemoClaw then reapplies host-owned gateway, managed inference-route,
-  credential, and policy settings from recorded host state. Refer to [Rebuild While Preserving
+  Rebuild transfers the Hermes native home/workspace, including configuration and unknown
+  agent-written paths, while excluding the replacement-owned and generation-local paths listed in
+  [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots)
+  (including Hermes' top-level `.cache` directory; `workspace/.cache` remains transferred).
+  NemoClaw then reapplies host-owned gateway, managed inference-route, credential, and policy
+  settings from recorded host state. Refer to [Rebuild While Preserving
   State](../manage-sandboxes/operate-sandboxes/recover-and-rebuild-sandboxes#rebuild-while-preserving-state)
   for capture, verification, and failure handling.
 </AgentOnly>
@@ -3814,7 +3948,7 @@ The retry is complete when the command exits zero and reports that the sandbox w
 
 ### `$$nemoclaw backup-all`
 
-Back up each registered sandbox's OpenShell native home/workspace to `~/.nemoclaw/rebuild-backups/`, excluding the replacement-owned and generation-local paths listed in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots) (including OpenClaw's retired `.openclaw/plugin-runtime-deps` and `.openclaw-data/plugin-runtime-deps` caches, while keeping similarly named `workspace/` paths). A registered docker-driver sandbox whose container is stopped is started for the duration of the backup and returned to its stopped state afterward. If the container cannot be returned to the stopped state, the command fails and reports that the container was left running. Sandboxes that are not running and cannot be started this way are skipped with remediation guidance.
+Back up each registered sandbox's OpenShell native home/workspace to `~/.nemoclaw/rebuild-backups/`, excluding the replacement-owned and generation-local paths listed in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots) (including OpenClaw's retired `.openclaw/plugin-runtime-deps` and `.openclaw-data/plugin-runtime-deps` caches and Hermes' top-level `.cache` directory, while keeping similarly named `workspace/` paths). A registered docker-driver sandbox whose container is stopped is started for the duration of the backup and returned to its stopped state afterward. If the container cannot be returned to the stopped state, the command fails and reports that the container was left running. Sandboxes that are not running and cannot be started this way are skipped with remediation guidance.
 
 For a stopped sandbox, `backup-all` first asks OpenShell to start it in a separate bounded operation.
 After OpenShell accepts the start, one lifecycle transaction waits for SSH readiness, captures state, and returns the sandbox to `Stopped`.
@@ -3914,6 +4048,8 @@ $$nemoclaw tunnel start
 ```
 
 By default, NemoClaw starts a Cloudflare quick tunnel and prints the generated `*.trycloudflare.com` URL when `cloudflared` reports it. Set `CLOUDFLARE_TUNNEL_TOKEN` to start a Cloudflare named tunnel instead. The named tunnel hostname and `localhost:<dashboard-port>` route must already be configured in the Cloudflare dashboard. NemoClaw passes the token to `cloudflared` through the `TUNNEL_TOKEN` environment variable, so the token does not appear in the `cloudflared` command-line arguments.
+
+For a quick tunnel, `$$nemoclaw tunnel start` waits up to 15 seconds for `cloudflared` to publish a usable `*.trycloudflare.com` URL. If the owned `cloudflared` process exits before publishing a URL or no usable URL appears within 15 seconds, the command stops the owned process when still running without a URL and returns an error with a bounded diagnostic. After confirmed exit or stop cleanup, NemoClaw removes the PID and dashboard-port records while retaining `cloudflared.log` so you can inspect the failure and retry `$$nemoclaw tunnel start`. If the verified tunnel publishes a usable URL after the 15-second deadline, NemoClaw leaves the running tunnel and its records intact and returns an error; run `$$nemoclaw tunnel status` to inspect the active URL or `$$nemoclaw tunnel stop` to stop it. If process identity or shutdown cannot be confirmed, NemoClaw retains the PID and dashboard-port records; independently verify and stop the recorded `cloudflared` process with the host process manager before retrying.
 
 For a named tunnel, NemoClaw verifies that the reported ingress route targets the selected dashboard port before treating startup as successful. If it cannot confirm that route, it stops the newly started tunnel and returns an error. If shutdown cannot be confirmed, it retains the process and dashboard-port records so cleanup can be retried safely.
 

@@ -75,7 +75,7 @@ COPY --from=perl-builder /out /tmp/nemoclaw-native-security
 COPY scripts/lib/reviewed-npm-archive.mts /scripts/lib/reviewed-npm-archive.mts
 COPY scripts/lib/bundled-npm-package.mts /scripts/lib/bundled-npm-package.mts
 COPY scripts/patch-bundled-npm-brace-expansion.mts /scripts/patch-bundled-npm-brace-expansion.mts
-COPY scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/patch-bundled-npm-undici.mts /scripts/lib/
+COPY scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/patch-bundled-npm-undici.mts scripts/lib/patch-bundled-npm-promzard.mts /scripts/lib/
 COPY scripts/lib/patch-npm-archive-ingress.mts scripts/lib/npm-tar8-migration.mts scripts/lib/managed-tar8.mts scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py /scripts/lib/
 COPY scripts/patch-bundled-npm-tar.mts /scripts/patch-bundled-npm-tar.mts
 COPY scripts/lib/reviewed-npm-audit.mts /scripts/lib/reviewed-npm-audit.mts
@@ -89,8 +89,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 # Install the reviewed libexpat, jq, and Vim packages with exact versions
 # and hashes matching the OpenClaw base: Expat from the 20260811T082421Z
-# Debian Snapshot archive, vim-tiny from the Debian Snapshot file service,
-# and jq and vim-common from the official Debian pool.
+# Debian Snapshot archive, vim-tiny and vim-common from the Debian Snapshot
+# file service, and jq from the official Debian pool.
 # hadolint ignore=DL3001,DL4006
 RUN --mount=type=bind,source=scripts/security/security-package-inventory.mts,target=/tmp/nemoclaw-security/scripts/security/security-package-inventory.mts \
     --mount=type=bind,source=src/lib/sandbox-base-image/security-package-specs.ts,target=/tmp/nemoclaw-security/src/lib/sandbox-base-image/security-package-specs.ts \
@@ -181,7 +181,7 @@ RUN --mount=type=bind,source=scripts/security/security-package-inventory.mts,tar
     && curl --proto '=https' --tlsv1.2 -fsSL \
         --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 15 --max-time 120 \
         -o "$security_deb_dir/vim-common.deb" \
-        "$debian_pool_url/v/vim/vim-common_9.2.0858-1_all.deb" \
+        "https://snapshot.debian.org/file/5e552af36913d2fdaa784ad7f59b7f93589439a5" \
     && curl --proto '=https' --tlsv1.2 -fsSL \
         --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 15 --max-time 120 \
         -o "$security_deb_dir/vim-tiny.deb" \
@@ -256,7 +256,7 @@ RUN node /scripts/upgrade-bundled-npm.mts \
     --npm-root /usr/local/lib/node_modules/npm
 
 # npm 12.0.2 restores affected tar 7.5.19. Replace it from the
-# registry- and SRI-verified 8.1.0 archive before any npm consumers run.
+# registry- and SRI-verified 8.1.6 archive before any npm consumers run.
 # hadolint ignore=DL3059
 RUN node /scripts/patch-bundled-npm-tar.mts \
     --npm-root /usr/local/lib/node_modules/npm --managed
@@ -274,6 +274,9 @@ RUN node /scripts/lib/patch-bundled-npm-ip-address.mts \
     --npm-root /usr/local/lib/node_modules/npm
 # hadolint ignore=DL3059
 RUN node /scripts/lib/patch-bundled-npm-undici.mts \
+    --npm-root /usr/local/lib/node_modules/npm
+# hadolint ignore=DL3059
+RUN node /scripts/lib/patch-bundled-npm-promzard.mts \
     --npm-root /usr/local/lib/node_modules/npm
 # hadolint ignore=DL3059
 RUN node /scripts/lib/patch-npm-archive-ingress.mts /usr/local/lib/node_modules/npm

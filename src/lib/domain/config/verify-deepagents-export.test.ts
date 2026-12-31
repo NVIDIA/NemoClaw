@@ -142,8 +142,7 @@ describe("Deep Agents config export (#11860)", () => {
     expect(document.apiVersion).toBe("nemoclaw.nvidia.com/v1alpha1");
     expect(document.spec.gateway).toEqual({
       management: "managed",
-      runtime: { provider: "docker" },
-      endpoint: "http://127.0.0.1:8080",
+      target: { docker: { port: 8080 } },
     });
     expect(document.spec.inferenceProviders).toEqual({
       "hosted-openai-api": {
@@ -206,19 +205,19 @@ describe("Deep Agents config export (#11860)", () => {
     {
       label: "enabled web search",
       observed: () => dcodeSnapshot({ webSearchEnabled: true, webSearchProvider: "brave" }),
-      field: "spec.sandboxes[].integrations.webSearch",
+      field: "source.webSearch",
       category: "unsupported",
     },
     {
       label: "enabled Tavily web search",
       observed: () => dcodeSnapshot({ webSearchEnabled: true, webSearchProvider: "tavily" }),
-      field: "spec.sandboxes[].integrations.webSearch",
+      field: "source.webSearch",
       category: "unsupported",
     },
     {
       label: "missing web search provenance",
       observed: () => dcodeSnapshot({ webSearchEnabled: undefined, webSearchProvider: undefined }),
-      field: "spec.sandboxes[].integrations.webSearch",
+      field: "source.webSearch",
       category: "missing-provenance",
     },
     {

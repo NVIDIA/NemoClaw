@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { expandPublicFixtureConsumers } from "../../tools/e2e/public-fixture-consumer-workflow.mts";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -74,9 +75,13 @@ export const baseImagePlatformCallers = baseImagePublishers.flatMap(
 );
 
 export function readWorkflow(file: string): Workflow {
-  return YAML.parse(
+  const workflow = YAML.parse(
     fs.readFileSync(path.join(repoRoot, ".github", "workflows", file), "utf8"),
   ) as Workflow;
+  if (file !== "e2e.yaml") return workflow;
+  const expanded = expandPublicFixtureConsumers(workflow);
+  if (expanded.errors.length) throw new Error(expanded.errors.join("\n"));
+  return expanded.workflow;
 }
 
 export function readAction(directory: string): Action {
