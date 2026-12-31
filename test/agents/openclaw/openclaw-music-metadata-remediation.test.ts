@@ -113,11 +113,11 @@ it("preserves npm's nested parser dependencies across replacement and retry", ()
 it.each([
   [
     "2026.9.2",
-    "sha512-xD/lxfFr+VSXxfZlzFWgbXyeOSckkbAJvDOEJho6PI9sBNAa/rW3rirHb8ndbVa27+Su8PbKJ08GkLVADj8Fyw==",
+    "sha512-SJihQFdhLL3pSVQou75N3rtyfdEP3QylikVDX1tzgDJ36OrGFXI1qWQM69/bvGDc3NOSSpoqDfAsmomP5k0K0g==",
   ],
   [
     "2026.9.5",
-    "sha512-ASdMxAh9ehrziDVSsC8oCBWxySLPrJubxXOyLG28oj46G8qgN7LDsPn6Ut4TbQ1qeJKyi5m2JvtWMkXFpH6uaQ==",
+    "sha512-+AdaMXLJw3+5YjNT/1DTpLv7vAdjS4ONaFHO2cNoekk65jm+ESGdFMPuxtZYAaRsY+xKRGO+4CU5bEMzow6ipw==",
   ],
 ])(
   "rebuilds WhatsApp %s with the fixed parser and rejects source drift",
@@ -141,7 +141,7 @@ it.each([
     cpSync(replacement, expectedParser, { recursive: true });
     const expectedWs = path.join(expected, "node_modules/baileys/node_modules/ws");
     rmSync(expectedWs, { recursive: true });
-    extractWs("8.23.0", expectedWs);
+    extractWs("8.23.2", expectedWs);
     const expectedTree = hashPackageTree(expected);
     const pack = (directory: string, filename: string) => {
       const staging = mkdtempSync(path.join(root, "pack-"));
@@ -170,8 +170,8 @@ const packages = {
     integrity: "sha512-D5zZHjQUbfR+JhHjnwdbgeB4qj7zVJtisCB1I0GAI5sjSPGqPLoY14WMIzMeR8iA+4nSFswVLpO4crksZUybBg==",
     tarball: "https://registry.npmjs.org/music-metadata/-/music-metadata-11.16.0.tgz",
   },
-  "ws@8.23.0": {
-    archive: ${JSON.stringify(wsArchive("8.23.0"))},
+  "ws@8.23.2": {
+    archive: ${JSON.stringify(wsArchive("8.23.2"))},
     integrity: ${JSON.stringify(PLUGIN_SECURITY_REPLACEMENTS.ws.integrity)},
     tarball: ${JSON.stringify(PLUGIN_SECURITY_REPLACEMENTS.ws.tarball)},
   },
@@ -213,7 +213,7 @@ else if (args[0] === "pack" && args[2] === "--pack-destination") {
     );
     expect(readFileSync(path.join(parser, "parser.js"), "utf8")).toBe("11.16.0");
     const ws = path.join(extracted, "package/node_modules/baileys/node_modules/ws/package.json");
-    expect(JSON.parse(readFileSync(ws, "utf8")).version).toBe("8.23.0");
+    expect(JSON.parse(readFileSync(ws, "utf8")).version).toBe("8.23.2");
     expect(hashPackageTree(path.join(extracted, "package"))).toBe(expectedTree);
     expect(result.treeIntegrity).toBe(expectedTree);
     const sourceMetadata = path.join(target, "package.json");
