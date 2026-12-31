@@ -5,14 +5,20 @@ use std::time::Duration;
 pub(crate) fn memory() -> Result<Capacity, Error> {
     crate::hardware::linux::memory()
 }
-pub(crate) async fn before_start(
-    spec: &Service,
-    cancel: &CancellationToken,
-) -> Result<Capacity, Error> {
+/// Observe the host and refuse it unless it meets the service's hardware and
+/// memory requirements.
+pub(crate) async fn check(spec: &Service, cancel: &CancellationToken) -> Result<Capacity, Error> {
     let mut capacity = memory()?;
     let gpu = crate::hardware::nvidia::populate(&mut capacity);
     tokio::select! { ()=cancel.cancelled()=>return Err(Error::Cancelled), result=tokio::time::timeout(Duration::from_secs(30),gpu)=>result.map_err(|_|Error::State("GPU availability observation timed out"))?? };
     crate::vllm::hardware_capacity::check_memory(spec, &capacity, true)?;
+    Ok(capacity)
+}
+pub(crate) async fn before_start(
+    spec: &Service,
+    cancel: &CancellationToken,
+) -> Result<Capacity, Error> {
+    let mut capacity = check(spec, cancel).await?;
     if crate::vllm::hardware_capacity::uses_gpu_carveout(spec, &capacity) {
         // Use the same CUDA memory view as vLLM. Python and torch already belong
         // to this serving image; the host-side collector needs neither.

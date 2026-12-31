@@ -27,23 +27,24 @@ pub enum ServiceHardware {
 }
 
 impl ServiceHardware {
-    /// Check the host, then each selected GPU: selected GPUs may differ, as
-    /// long as each one meets the requirements.
+    /// Check each selected GPU: selected GPUs may differ, as long as each one
+    /// meets the requirements. Check host memory last, so a host outside the
+    /// profile is refused for its GPU, not for having less memory.
     pub fn check_compatibility(
         &self,
         capacity: &crate::hardware::Capacity,
     ) -> Result<(), crate::Error> {
         use crate::hardware::{architecture, at_least};
         architecture(self.architecture()?, &capacity.architecture)?;
+        for gpu in capacity.selected_gpus()? {
+            crate::hardware::on_gpu(gpu, self.check_gpu(gpu, capacity))?;
+        }
         if let Self::Profile { profile, .. } = self {
             at_least(
                 "host total memory (bytes)",
                 profile.min_host_memory_bytes(),
                 capacity.total,
             )?;
-        }
-        for gpu in capacity.selected_gpus()? {
-            crate::hardware::on_gpu(gpu, self.check_gpu(gpu, capacity))?;
         }
         Ok(())
     }
