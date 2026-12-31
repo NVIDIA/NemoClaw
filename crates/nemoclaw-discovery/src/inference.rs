@@ -9,9 +9,6 @@ use nemoclaw_backend::{
 use nemoclaw_openshell::profile::InferenceApi;
 use serde::{Deserialize, Serialize};
 
-#[cfg(feature = "client")]
-pub use crate::inference_catalog::observe_endpoint;
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndpointRequest {
     pub endpoint: String,

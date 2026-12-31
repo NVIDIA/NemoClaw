@@ -4,7 +4,7 @@
 //! `host_container_health`: whether an owned container reports a healthy
 //! Docker HEALTHCHECK, HTTP endpoint, or managed-runtime status file.
 //! It never executes a command in the container.
-use crate::{Error, ObservationError, docker::Connections, provider::ConfiguredBackend};
+use crate::{Error, ObservationError, configured_backend::ConfiguredBackend, docker::Connections};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};

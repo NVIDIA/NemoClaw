@@ -44,7 +44,7 @@ async fn exited_gateway_stops_readiness_without_waiting_for_a_stalled_api() {
     }))
     .unwrap();
     let source = GatewayReadinessDataSource(std::sync::Arc::new(
-        crate::provider::ConfiguredBackend::default(),
+        crate::configured_backend::ConfiguredBackend::default(),
     ));
     let result = tokio::time::timeout(
         Duration::from_secs(2),

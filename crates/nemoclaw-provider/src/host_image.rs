@@ -3,7 +3,7 @@
 
 //! `host_image`: whether an engine holds an image with a platform, architecture,
 //! and labels, without pulling it or starting anything.
-use crate::{Error, ObservationError, docker::Connections, provider::ConfiguredBackend};
+use crate::{Error, ObservationError, configured_backend::ConfiguredBackend, docker::Connections};
 use async_trait::async_trait;
 use nemoclaw_discovery::{ObservationStatus, RuntimeImageObservation};
 use serde::{Deserialize, Serialize};

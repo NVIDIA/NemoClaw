@@ -6,6 +6,7 @@
 pub use nemoclaw_tofu::*;
 
 mod capacity;
+mod configured_backend;
 mod discovery;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "../../test-support/executable.rs"]
