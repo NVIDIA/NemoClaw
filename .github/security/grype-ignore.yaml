@@ -137,3 +137,19 @@ ignore:
   # vLLM 0.34.0 bundles Transformers. Reassess at each release review (#15512).
   # Expires when vLLM ships the fix. https://github.com/advisories/GHSA-p9cj-vqc4-6qf6
   - { vulnerability: GHSA-p9cj-vqc4-6qf6, package: { name: "transformers", version: "5.22.2" } }
+  # OpenClaw 2026.11.13 bundles ws 8.22.0. Reassess by 2027-01-07 (#15512).
+  # Each exception expires 2027-01-07 or when OpenClaw ships ws >= 8.23.4.
+  # https://github.com/advisories/GHSA-rx28-c24h-x234
+  - { vulnerability: GHSA-rx28-c24h-x234, package: { name: "ws", version: "8.22.0" } }
+  # https://github.com/advisories/GHSA-w7p6-25gg-jppr
+  - { vulnerability: GHSA-w7p6-25gg-jppr, package: { name: "ws", version: "8.22.0" } }
+  # https://github.com/advisories/GHSA-25qv-j4h4-x525
+  - { vulnerability: GHSA-25qv-j4h4-x525, package: { name: "ws", version: "8.22.0" } }
+  # vLLM 0.34.0 bundles ffmpeg 8.1.1. Reassess by 2027-01-07 (#15512).
+  # Each exception expires 2027-01-07 or when vLLM ships ffmpeg >= 8.1.4.
+  # https://nvd.nist.gov/vuln/detail/CVE-2026-154752
+  - { vulnerability: CVE-2026-154752, package: { name: "ffmpeg", version: "8.1.1" } }
+  # https://nvd.nist.gov/vuln/detail/CVE-2026-154754
+  - { vulnerability: CVE-2026-154754, package: { name: "ffmpeg", version: "8.1.1" } }
+  # https://nvd.nist.gov/vuln/detail/CVE-2026-154760
+  - { vulnerability: CVE-2026-154760, package: { name: "ffmpeg", version: "8.1.1" } }
