@@ -22,7 +22,10 @@ def read_runtime(path, adapters, *, required=False):
         if required:
             raise ValueError("installed image requires a runtime manifest")
         return None
-    runtime = json.loads(path.read_text())
+    try:
+        runtime = json.loads(path.read_text())
+    except json.JSONDecodeError as e:
+        raise ValueError(f"invalid runtime manifest JSON at {path}: {e}") from e
     if (
         not isinstance(runtime, dict)
         or set(runtime) != {"schema_version", "command", "environment", "required_paths", "policy"}
