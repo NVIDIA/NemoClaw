@@ -36,6 +36,7 @@ export type V1ImagePin =
       /** The proxy v1 runs in front of an existing Ollama. */
       readonly ollamaProxyReference?: string;
       readonly vllmReference?: string;
+      readonly llamaCppReference?: string;
     }
   | { readonly kind: "asset-unavailable" | "no-suitable-pin" };
 
@@ -142,8 +143,10 @@ function componentPins(pins: TypeBoxModule.Static<typeof ReleasePinsSchema>) {
   };
   const ollamaProxyReference = pin("ollama-proxy");
   const vllmReference = pin("vllm");
+  const llamaCppReference = pin("llama-cpp");
   return {
     ...(ollamaProxyReference ? { ollamaProxyReference } : {}),
     ...(vllmReference ? { vllmReference } : {}),
+    ...(llamaCppReference ? { llamaCppReference } : {}),
   };
 }

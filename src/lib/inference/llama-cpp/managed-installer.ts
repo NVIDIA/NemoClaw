@@ -373,10 +373,10 @@ function runtimeIdentity(): { uid: number; gid: number; dockerUser: string } {
   return { uid, gid, dockerUser: `${String(uid)}:${String(gid)}` };
 }
 
-function launchContract(
-  selection: ResolvedLlamaCppInferenceSelection,
+/** The launch contract Classic builds for a catalog recipe, which fixes the server's command. */
+export function managedLlamaCppLaunchContract(
+  recipe: LlamaCppServingRecipe,
 ): LlamaCppHostLocalLaunchContract {
-  const { recipe } = selection;
   const file = recipe.spec.model.files[0]!;
   return {
     model: {
@@ -555,7 +555,7 @@ function lifecycleFor(input: {
       runtimeUid: identity.uid,
     },
     cacheRootHostPath: input.cacheRoot,
-    contract: launchContract(input.selection),
+    contract: managedLlamaCppLaunchContract(input.selection.recipe),
     engine: input.operation.engine,
     journalStore: createHostLocalCreateJournalStore(input.paths.stateDir),
     plan: compileLlamaCppGgufCachePlan(recipe),

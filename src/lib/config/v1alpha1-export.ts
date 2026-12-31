@@ -74,7 +74,40 @@ export interface V1Alpha1VllmService {
   >;
 }
 
-export type V1Alpha1ExportService = V1Alpha1OllamaProxyService | V1Alpha1VllmService;
+export interface V1Alpha1LlamaCppService {
+  readonly kind: "llamaCpp";
+  readonly authentication: "bearer";
+  readonly hardware: Readonly<{
+    profile: string;
+    architecture?: string;
+    minGpuMemoryBytes?: number;
+  }>;
+  readonly container: Readonly<{ memoryLimitGiB: number; gpuDevices?: readonly string[] }>;
+  /** The llama-cpp image of the selected v1 release, or a digest-pinned placeholder. */
+  readonly image: string;
+  readonly model: Readonly<{
+    repository: string;
+    revision: string;
+    file: string;
+    sha256: string;
+    sizeBytes: number;
+  }>;
+  readonly serving: Readonly<{
+    modelName: string;
+    port: number;
+    contextTokens: number;
+    batchTokens: number;
+    microBatchTokens: number;
+    startupTimeoutSeconds: number;
+    reasoningStrength?: "low" | "medium" | "high";
+  }>;
+  readonly memory: Readonly<{ gpuMemoryGiB: number }>;
+}
+
+export type V1Alpha1ExportService =
+  | V1Alpha1OllamaProxyService
+  | V1Alpha1VllmService
+  | V1Alpha1LlamaCppService;
 
 export type V1Alpha1SkillDirectoryEntry =
   | Readonly<{ folder: string }>

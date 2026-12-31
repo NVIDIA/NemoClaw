@@ -44,6 +44,11 @@ import {
   type ObservedExportAgentTooling,
   type ObservedExportMcpProvider,
 } from "./export-tooling-evidence";
+import {
+  LLAMA_CPP_CREDENTIAL_ENV,
+  LLAMA_CPP_PROVIDER_NAME,
+} from "../../inference/llama-cpp/contract";
+import type { LlamaCppServiceExport } from "./export-llama-cpp-service";
 import type { VllmServiceExport } from "./export-vllm-service";
 import { retainedReadOnlyHostMountDeclarations } from "../../state/registry/host-mount";
 
@@ -249,6 +254,24 @@ export type ObservedManagedVllmRuntime = VllmServiceExport & {
 /** The managed vLLM server, or the reason that v1 cannot run it. The command shows the reason. */
 export type ObservedManagedVllm = ObservedManagedVllmRuntime | { readonly unsupported: string };
 
+/** The route that Classic registers for a managed llama.cpp sandbox. */
+export const MANAGED_LLAMA_CPP_ROUTE = {
+  provider: LLAMA_CPP_PROVIDER_NAME,
+  credentialEnv: LLAMA_CPP_CREDENTIAL_ENV,
+  /** The sandbox reaches the model through OpenShell; the gateway provider names the server. */
+  endpoint: "https://inference.local/v1",
+} as const;
+
+export type ObservedManagedLlamaCppRuntime = LlamaCppServiceExport & {
+  readonly containerId: string;
+  readonly startedAt: string;
+};
+
+/** The managed llama.cpp server, or the reason that v1 cannot run it. */
+export type ObservedManagedLlamaCpp =
+  | ObservedManagedLlamaCppRuntime
+  | { readonly unsupported: string };
+
 export interface ObservedExportInference {
   readonly topology: "hosted" | "managed" | "local" | "unknown";
   readonly provider: string;
@@ -258,7 +281,7 @@ export interface ObservedExportInference {
   readonly endpoint: string;
   readonly endpointEvidence: ObservedExportEndpointEvidence | null;
   readonly credentialEnv: string | null;
-  readonly managedServing?: ObservedManagedVllmRuntime;
+  readonly managedServing?: ObservedManagedVllmRuntime | ObservedManagedLlamaCppRuntime;
   readonly ollamaServing?: ObservedOllamaProxy;
 }
 
@@ -348,7 +371,8 @@ const HostedExportInferenceSchema = Type.Object({
   overrides: Type.Optional(NemoClawInferenceTuningSchema),
   provider: Type.Refine(
     BoundedTextSchema,
-    (value) => isValidNemoClawBoundedText(value) && value !== "vllm-local",
+    (value) =>
+      isValidNemoClawBoundedText(value) && value !== "vllm-local" && value !== "llama-cpp-local",
   ),
   model: Type.Refine(BoundedTextSchema, isValidNemoClawBoundedText),
   api: NemoClawInferenceApiSchema,
@@ -379,6 +403,20 @@ const ExportInferenceSchema = Type.Union([
         backend: Type.Literal("vllm"),
         service: Type.Unsafe<VllmServiceExport["service"]>(Type.Object({})),
         changes: Type.Unsafe<VllmServiceExport["changes"]>(Type.Array(Type.Object({}))),
+      }),
+      overrides: Type.Optional(NemoClawInferenceTuningSchema),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      provider: Type.Literal("llama-cpp-local"),
+      model: Type.Refine(BoundedTextSchema, isValidNemoClawBoundedText),
+      api: Type.Literal("openai-completions"),
+      serving: Type.Object({
+        backend: Type.Literal("llamaCpp"),
+        service: Type.Unsafe<LlamaCppServiceExport["service"]>(Type.Object({})),
+        changes: Type.Unsafe<LlamaCppServiceExport["changes"]>(Type.Array(Type.Object({}))),
       }),
       overrides: Type.Optional(NemoClawInferenceTuningSchema),
     },

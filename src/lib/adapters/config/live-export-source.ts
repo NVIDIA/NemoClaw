@@ -33,13 +33,14 @@ import type {
   ObservedExportInference,
   ObservedExportMcpProvider,
   ObservedExportWebSearchProvider,
+  ObservedManagedLlamaCppRuntime,
   ObservedManagedVllmRuntime,
   ObservedExportEndpointEvidence,
   ObservedExportRegistry,
   ObservedExportSandboxIdentity,
   RawExportSnapshot,
 } from "../../domain/config/export-evidence";
-import { observeManagedVllmForExport } from "../../inference/serving/vllm-export-runtime";
+import { observeManagedServer } from "./live-export-managed-server";
 import { createOllamaExportProbe } from "../../inference/ollama/proxy";
 import { observeOllamaProxy } from "../../inference/ollama/proxy-observation";
 import type { normalizeInferenceSelection } from "../../inference/selection";
@@ -192,7 +193,7 @@ async function readProviderEvidence(
   routeProvider: string,
   gatewayName: string,
   signal: AbortSignal,
-  managedServing?: ObservedManagedVllmRuntime,
+  managedServing?: ObservedManagedVllmRuntime | ObservedManagedLlamaCppRuntime,
   nativeReceipt?: NativeInferenceReceipt,
 ): Promise<ObservedExportEndpointEvidence> {
   const { configKey } = providerContract(normalized.preferredInferenceApi);
@@ -255,7 +256,7 @@ async function inferenceFor(
   beforeRead: (stage: ExportSnapshotReadStage) => void,
   signal: AbortSignal,
   sandbox: ObservedExportSandboxIdentity,
-  managedServing?: ObservedManagedVllmRuntime,
+  managedServing?: ObservedManagedVllmRuntime | ObservedManagedLlamaCppRuntime,
 ): Promise<ObservedExportInference> {
   const { normalized, nativeReceipt } = resolveExportInferenceSelection(entry);
   const gateway = resolveGatewayBinding(entry);
@@ -493,8 +494,7 @@ async function readObservedSnapshot(
   setStage("sandbox-identity");
   const sandbox = sandboxIdentity(row);
   setStage("managed-serving");
-  const managedServing =
-    entry.provider === "vllm-local" ? observeManagedVllmForExport(entry.nimContainer) : undefined;
+  const managedServing = observeManagedServer(entry);
   if (managedServing && "unsupported" in managedServing)
     return { kind: "read-failed", stage: "managed-serving", ...managedServing };
   setStage("inference-route");

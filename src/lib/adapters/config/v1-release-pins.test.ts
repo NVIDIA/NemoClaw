@@ -200,6 +200,13 @@ describe("Classic export release image pins", () => {
     await expect(lookupV1ImagePin(release, adapter)).resolves.toMatchObject({ vllmReference });
   });
 
+  it("reads the llama-cpp pin beside the agent pin (#15307)", async () => {
+    const llamaCppReference = `ghcr.io/nvidia/nemoclaw/v1/llama-cpp@sha256:${"e".repeat(64)}`;
+    const pins = { ...exportPins, components: { "llama-cpp": { image: llamaCppReference } } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(pins)));
+    await expect(lookupV1ImagePin(release, adapter)).resolves.toMatchObject({ llamaCppReference });
+  });
+
   const ollamaProxy = V1_RELEASE_PINS.components["ollama-proxy"].image;
   it.each([
     ["the published image", ollamaProxy, { ollamaProxyReference: ollamaProxy }],

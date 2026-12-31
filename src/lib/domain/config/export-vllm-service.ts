@@ -57,21 +57,26 @@ export interface ClassicVllm {
   readonly port: number;
 }
 
-type Unsupported = { readonly unsupported: string };
+export type Unsupported = { readonly unsupported: string };
 type Machine = Pick<V1Alpha1VllmService, "hardware" | "memory">;
 export type VllmServiceExport = {
   readonly service: Omit<V1Alpha1VllmService, "image">;
   readonly changes: readonly ExportOmission[];
 };
 
+/** Why v1's `dgx-spark` profile refuses a DGX Spark with less memory, or nothing. */
+export function v1SparkMemory(hostMemoryBytes: number): Unsupported | undefined {
+  const actualGiB = hostMemoryBytes / GIB;
+  if (actualGiB >= SPARK.hostGiB) return undefined;
+  return {
+    unsupported: `v1 needs a DGX Spark with at least ${SPARK.hostGiB} GiB of memory. This one has ${Math.floor(actualGiB)} GiB.`,
+  };
+}
+
 function sparkMachine(vllm: ClassicVllm): Machine | Unsupported {
+  const tooSmall = v1SparkMemory(vllm.hostMemoryBytes);
+  if (tooSmall) return tooSmall;
   const { hostGiB, hostReserveGiB } = SPARK;
-  const actualGiB = vllm.hostMemoryBytes / GIB;
-  if (actualGiB < hostGiB) {
-    return {
-      unsupported: `v1 needs a DGX Spark with at least ${hostGiB} GiB of memory. This one has ${Math.floor(actualGiB)} GiB.`,
-    };
-  }
   const gpuMemoryGiB = Math.min(
     Math.floor(hostGiB * vllm.gpuMemoryUtilization),
     hostGiB - hostReserveGiB,
@@ -105,10 +110,20 @@ function v1Machine(vllm: ClassicVllm): Machine | Unsupported {
   if (platform === "station") {
     return { hardware: { profile: "dgx-station", minGpuMemoryBytes }, memory };
   }
+  const gpu = v1GpuProfile(gpuNames, "vLLM");
+  if ("unsupported" in gpu) return gpu;
+  return { hardware: { profile: gpu.profile, architecture, minGpuMemoryBytes }, memory };
+}
+
+/** v1's hardware profile for the machine's GPUs, or why the export cannot name one. */
+export function v1GpuProfile(
+  gpuNames: readonly string[],
+  server: string,
+): { readonly profile: string } | Unsupported {
   const names = [...new Set(gpuNames)];
   if (names.length > 1) {
     return {
-      unsupported: `This machine has different GPU models, and the export cannot tell which one vLLM uses: ${names.join(", ")}.`,
+      unsupported: `This machine has different GPU models, and the export cannot tell which one ${server} uses: ${names.join(", ")}.`,
     };
   }
   // v1 matches a product name followed by nothing, a space, or a hyphen.
@@ -122,7 +137,7 @@ function v1Machine(vllm: ClassicVllm): Machine | Unsupported {
   if (!profile) {
     return { unsupported: `v1 has no hardware profile for this GPU: ${names[0] ?? "unknown"}.` };
   }
-  return { hardware: { profile, architecture, minGpuMemoryBytes }, memory };
+  return { profile };
 }
 
 function changed(field: string, before: unknown, after: unknown, message: string): ExportOmission {

@@ -117,20 +117,32 @@ export type ConfigExportOutcome =
 
 type PinnedReleaseImages = Extract<V1ImagePin, { kind: "pinned" }> & { readonly release: string };
 
+/** The release's service images that the document writes. */
+function serviceImageRefs(image: PinnedReleaseImages | undefined) {
+  return {
+    ...(image?.ollamaProxyReference === undefined
+      ? {}
+      : { ollamaProxyImageRef: image.ollamaProxyReference }),
+    ...(image?.vllmReference === undefined ? {} : { vllmImageRef: image.vllmReference }),
+    ...(image?.llamaCppReference === undefined
+      ? {}
+      : { llamaCppImageRef: image.llamaCppReference }),
+  };
+}
+
 /** The image references for the document, and which ones the report no longer lists. */
 function releaseImages(image: PinnedReleaseImages | undefined) {
+  const refs = {
+    ...(image === undefined ? {} : { agentImageRef: image.reference }),
+    ...serviceImageRefs(image),
+  };
   return {
-    refs: {
-      ...(image === undefined ? {} : { agentImageRef: image.reference }),
-      ...(image?.ollamaProxyReference === undefined
-        ? {}
-        : { ollamaProxyImageRef: image.ollamaProxyReference }),
-      ...(image?.vllmReference === undefined ? {} : { vllmImageRef: image.vllmReference }),
-    },
+    refs,
     pins: {
-      agentImage: image !== undefined,
-      ollamaProxyImage: image?.ollamaProxyReference !== undefined,
-      vllmImage: image?.vllmReference !== undefined,
+      agentImage: refs.agentImageRef !== undefined,
+      ollamaProxyImage: refs.ollamaProxyImageRef !== undefined,
+      vllmImage: refs.vllmImageRef !== undefined,
+      llamaCppImage: refs.llamaCppImageRef !== undefined,
     },
   };
 }

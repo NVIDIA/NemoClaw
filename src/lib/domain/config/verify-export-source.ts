@@ -44,6 +44,7 @@ import { HERMES_PROVIDER_NAME } from "../../onboard/inference-providers/hermes-p
 import { OLLAMA_LOCAL_CREDENTIAL_ENV } from "../../inference/ollama/contract";
 import { MIN_HERMES_OLLAMA_CONTEXT_WINDOW } from "../../inference/ollama-runtime-context";
 import {
+  MANAGED_LLAMA_CPP_ROUTE,
   ExportSourceValuesSchema,
   exportHostMountDeclarations,
   exportWebSearchBinding,
@@ -559,7 +560,11 @@ export function classifyExportRegistry(entry: ObservedExportRegistry): ExportFin
         "Retained host mounts are not valid read-only declarations. Repair the local state first.",
       ),
     );
-  if (entry.hostLocalInferenceReceipt || entry.hostLocalInferenceProvenance || entry.nimContainer)
+  // Managed llama.cpp records its runtime here; the export reads that server itself.
+  const hostLocal =
+    (entry.hostLocalInferenceReceipt || entry.hostLocalInferenceProvenance) &&
+    entry.provider !== MANAGED_LLAMA_CPP_ROUTE.provider;
+  if (hostLocal || entry.nimContainer)
     findings.push(
       finding(
         "spec.inferenceProviders",
@@ -757,7 +762,9 @@ function hermesLocalContextProfile(
   if (
     contextWindow === null ||
     contextWindow < MIN_HERMES_OLLAMA_CONTEXT_WINDOW ||
-    !["ollama-local", "vllm-local"].includes(expected.inference?.upstreamProvider ?? "")
+    !["ollama-local", "vllm-local", MANAGED_LLAMA_CPP_ROUTE.provider].includes(
+      expected.inference?.upstreamProvider ?? "",
+    )
   ) {
     return expected;
   }
@@ -1381,6 +1388,38 @@ function validateManagedVllmRepresentation(snapshot: QualifiedExportSnapshot): E
   return [];
 }
 
+/** The llama.cpp service that the export read from the running server, if any. */
+function managedLlamaCppService(snapshot: QualifiedExportSnapshot) {
+  const service = snapshot.inference.managedServing?.service;
+  return service?.kind === "llamaCpp" ? service : undefined;
+}
+
+function validateManagedLlamaCppRepresentation(snapshot: QualifiedExportSnapshot): ExportFinding[] {
+  const { inference } = snapshot;
+  const service = managedLlamaCppService(snapshot);
+  const route = [inference.provider, inference.api, inference.credentialEnv, inference.endpoint];
+  const expected = [
+    MANAGED_LLAMA_CPP_ROUTE.provider,
+    "openai-completions",
+    MANAGED_LLAMA_CPP_ROUTE.credentialEnv,
+    MANAGED_LLAMA_CPP_ROUTE.endpoint,
+  ];
+  if (
+    !service ||
+    !isDeepStrictEqual(route, expected) ||
+    inference.model !== service.serving.modelName
+  ) {
+    return [
+      finding(
+        "spec.services",
+        "missing-provenance",
+        "The model of the running llama.cpp server must match the sandbox's registered route.",
+      ),
+    ];
+  }
+  return [];
+}
+
 function validateOllamaRepresentation(snapshot: QualifiedExportSnapshot): ExportFinding[] {
   const { inference } = snapshot;
   const serving = inference.ollamaServing?.serving;
@@ -1470,7 +1509,11 @@ function validateInferenceRepresentation(snapshot: QualifiedExportSnapshot): Exp
     ];
   if (inference.provider === "ollama-local" || inference.ollamaServing)
     return validateOllamaRepresentation(snapshot);
-  if (inference.topology === "managed") return validateManagedVllmRepresentation(snapshot);
+  if (inference.topology === "managed") {
+    return inference.provider === MANAGED_LLAMA_CPP_ROUTE.provider
+      ? validateManagedLlamaCppRepresentation(snapshot)
+      : validateManagedVllmRepresentation(snapshot);
+  }
   return validateHostedInferenceRepresentation(snapshot);
 }
 
@@ -1484,6 +1527,15 @@ function endpointEvidenceMatchesExportEndpoint(snapshot: QualifiedExportSnapshot
   // still match their independently verified receipt fields.
   if (inference.endpointEvidence?.source.kind === "managed-profile")
     return endpointEvidenceMatchesRoute(snapshot);
+  // The sandbox uses OpenShell's route; the gateway provider names the llama.cpp server's port.
+  const llamaCpp = managedLlamaCppService(snapshot);
+  if (llamaCpp) {
+    return (
+      inference.endpoint === MANAGED_LLAMA_CPP_ROUTE.endpoint &&
+      inference.endpointEvidence?.endpoint ===
+        `http://host.openshell.internal:${String(llamaCpp.serving.port)}/v1`
+    );
+  }
   return inference.endpointEvidence?.endpoint === inference.endpoint;
 }
 
@@ -1683,12 +1735,19 @@ function projectVerifiedInference(
     return { ...common, serving: snapshot.inference.ollamaServing?.serving };
   }
   return snapshot.inference.topology === "managed"
-    ? { ...common, serving: { backend: "vllm", ...snapshot.inference.managedServing } }
+    ? {
+        ...common,
+        serving: { backend: managedBackend(snapshot), ...snapshot.inference.managedServing },
+      }
     : {
         ...common,
         endpoint: selected.endpointUrl,
         ...(selected.credentialEnv === null ? {} : { credentialEnv: selected.credentialEnv }),
       };
+}
+
+function managedBackend(snapshot: QualifiedExportSnapshot): "vllm" | "llamaCpp" {
+  return managedLlamaCppService(snapshot) ? "llamaCpp" : "vllm";
 }
 
 function projectVerifiedExecution(settings: ReturnType<typeof projectAgentSettings>) {
