@@ -22,21 +22,18 @@ pub(super) fn create_sandbox_request(
     grants: &network::ClusterGrants,
 ) -> Result<proto::CreateSandboxRequest, ObservationError> {
     let launch = agent::launch(want)?;
+    let mut annotations: HashMap<String, String> =
+        [(agent::LAUNCH.into(), value(want, "launch_json").into())].into();
+    let authority = value(want, crate::POLICY_AUTHORITY);
+    if !authority.is_empty() {
+        annotations.insert(crate::POLICY_AUTHORITY_ANNOTATION.into(), authority.into());
+    }
+    let annotations = policy_snapshot::pack_for_create(value(want, "policy_json"), annotations)?;
     Ok(proto::CreateSandboxRequest {
         name: value(want, "name").into(),
         workspace_scope: Some(proto::workspace_selector(value(want, "workspace"))),
         labels: labels(want),
-        annotations: [
-            (agent::LAUNCH.into(), value(want, "launch_json").into()),
-            (agent::POLICY.into(), value(want, "policy_json").into()),
-        ]
-        .into_iter()
-        .chain(
-            Some(value(want, crate::POLICY_AUTHORITY))
-                .filter(|authority| !authority.is_empty())
-                .map(|authority| (crate::POLICY_AUTHORITY_ANNOTATION.into(), authority.into())),
-        )
-        .collect(),
+        annotations,
         spec: Some(proto::SandboxSpec {
             template: Some(proto::SandboxTemplate {
                 image: value(want, "image").into(),
@@ -479,22 +476,42 @@ impl ConnectedOpenShellGateway {
         row: &Row,
         policy: proto::SandboxPolicy,
     ) -> Result<(), ObservationError> {
+        let name = value(row, "name");
+        let workspace = value(row, "workspace");
         let input = value(row, "policy_json");
+        // Read current sandbox annotations so shrinking updates clear stale
+        // multi-part keys and stay within gateway annotation limits.
+        let current = self
+            .client
+            .raw_grpc()
+            .get_sandbox(self.request(proto::GetSandboxRequest {
+                name: name.into(),
+                workspace_scope: Some(proto::workspace_selector(workspace)),
+            }))
+            .await
+            .map_err(|error| remote_error(&error))?
+            .into_inner()
+            .sandbox
+            .and_then(|sandbox| sandbox.metadata)
+            .ok_or(ObservationError::Incomplete)?;
+        verify_identity(row, &base(Some(current.clone()), name, false)?)?;
+        let annotations = policy_snapshot::pack_for_update(input, &current.annotations)?;
         let response = self
             .client
             .raw_grpc()
             .update_config(self.request(proto::UpdateConfigRequest {
-                sandbox: value(row, "name").into(),
-                workspace_scope: Some(proto::workspace_selector(value(row, "workspace"))),
+                sandbox: name.into(),
+                workspace_scope: Some(proto::workspace_selector(workspace)),
                 policy: Some(policy),
-                annotations: [(agent::POLICY.into(), input.into())].into(),
+                annotations,
                 ..Default::default()
             }))
             .await
             .map_err(|error| remote_rejection(RejectableOperation::UpdateConfig, &error))?
             .into_inner();
-        // The sandbox records the policy input with its policy.
-        if response.annotations.get(agent::POLICY).map(String::as_str) != Some(input) {
+        // The sandbox records the complete policy input with its policy and
+        // leaves no stale multi-part pieces behind.
+        if policy_snapshot::unpack(&response.annotations).as_deref() != Ok(input) {
             return Err(ObservationError::Incomplete);
         }
         Ok(())

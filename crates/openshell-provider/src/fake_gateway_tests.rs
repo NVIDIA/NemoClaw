@@ -2487,3 +2487,351 @@ async fn a_refused_forward_token_is_an_authentication_failure_without_effects() 
     assert!(result.error().is_none(), "{:?}", result.error());
     assert_eq!(fixture.state.lock().unwrap().effects, 1);
 }
+
+/// Build a valid `PolicyInput` JSON with `count` named managed grants. When
+/// `unique_entropy` is true, each grant carries distinct valid DNS labels and
+/// path segments so the serialized JSON remains incompressible enough to
+/// require multi-part annotation storage while staying valid for OpenShell.
+fn large_policy_json(base: &Row, count: usize, unique_entropy: bool) -> String {
+    let mut policy: Value = serde_json::from_str(&base["policy_json"]).unwrap();
+    let managed = policy["managed"].as_array_mut().unwrap();
+    let mut state: u64 = 0x517c_c1b7_2722_0a95;
+    let alphabet = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    let mut next_token = |len: usize| -> String {
+        let mut out = String::with_capacity(len);
+        for _ in 0..len {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            out.push(alphabet[((state >> 33) as usize) % alphabet.len()] as char);
+        }
+        out
+    };
+    for i in 0..count {
+        let (host, path_a, path_b) = if unique_entropy {
+            (
+                format!("{}.{}.example.com", next_token(24), next_token(24)),
+                format!("/v1/{}/{}/**", next_token(32), next_token(32)),
+                format!("/v2/{}/{}/query", next_token(32), next_token(32)),
+            )
+        } else {
+            (
+                format!("api-{i:02}.service.example.com"),
+                format!("/v1/resources/{i:02}/**"),
+                format!("/v1/search/{i:02}/query"),
+            )
+        };
+        managed.push(serde_json::json!({
+            "name": format!("preset-grant-{i:03}"),
+            "endpoints": [{
+                "host": host,
+                "port": 443,
+                "protocol": "rest",
+                "rules": [
+                    {"allow": {"method": "GET", "path": path_a}},
+                    {"allow": {"method": "POST", "path": path_b}}
+                ]
+            }],
+            "binaries": [
+                {"path": "/usr/bin/curl"},
+                {"path": "/usr/local/bin/agent-tool"}
+            ]
+        }));
+    }
+    policy.to_string()
+}
+
+/// A sandbox whose serialized `PolicyInput` exceeds OpenShell's 8192-byte
+/// per-annotation value limit can be created, read back without losing intent,
+/// updated in place, and checked for drift and ownership.
+#[tokio::test]
+async fn a_large_policy_snapshot_survives_create_read_and_in_place_updates() {
+    let fixture = Fixture::start().await;
+    let client = client(&fixture, Arc::new(EnvironmentSecrets));
+    let mut rows = fixture_rows("explicit-policy");
+    let sandbox_row = rows
+        .iter_mut()
+        .find(|(kind, _)| *kind == "sandbox")
+        .map(|(_, row)| row)
+        .unwrap();
+    let large = large_policy_json(sandbox_row, 40, false);
+    assert!(
+        large.len() > policy_snapshot::MAX_ANNOTATION_VALUE_BYTES,
+        "expected policy > 8192 bytes, got {}",
+        large.len()
+    );
+    sandbox_row.insert("policy_json".into(), large.clone());
+
+    let bound = create(&client, &rows).await;
+    let index = rows
+        .iter()
+        .position(|(kind, _)| *kind == "sandbox")
+        .unwrap();
+    let sandbox = &bound[index];
+    let key = key(sandbox);
+    assert_eq!(sandbox["policy_json"], large);
+    assert!(!sandbox[POLICY_HASH].is_empty());
+    {
+        let state = fixture.state.lock().unwrap();
+        let stored = &state.sandboxes[&key];
+        let annotations = &stored.metadata.as_ref().unwrap().annotations;
+        assert!(
+            annotations
+                .values()
+                .all(|value| value.len() <= policy_snapshot::MAX_ANNOTATION_VALUE_BYTES)
+        );
+        // Every declared grant reached OpenShell's enforced policy without truncation.
+        let enforced = stored.spec.as_ref().unwrap().policy.as_ref().unwrap();
+        for i in 0..40 {
+            assert!(
+                enforced
+                    .network_policies
+                    .contains_key(&format!("preset-grant-{i:03}")),
+                "missing grant {i}"
+            );
+        }
+    }
+
+    // Readback matches the bound row unchanged.
+    let observed = client
+        .read("sandbox", sandbox, false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(observed, *sandbox);
+
+    // An in-place network rule change keeps the sandbox and preserves every grant.
+    let changed = with_policy(sandbox, |policy| {
+        documentation(policy)["endpoints"][0]["rules"][0]["allow"]["path"] = "/reference/**".into();
+    });
+    let (_, desired, replaced) = plan_policy(sandbox, &changed);
+    assert!(!replaced);
+    let result = client.update("sandbox", &desired, sandbox).await;
+    assert!(result.error().is_none(), "{:?}", result.error());
+    let updated = result.into_parts().0.unwrap();
+    assert_eq!(updated["id"], sandbox["id"]);
+    assert_eq!(updated["policy_json"], changed["policy_json"]);
+    assert_ne!(updated[POLICY_HASH], sandbox[POLICY_HASH]);
+    assert_eq!(
+        client
+            .read("sandbox", &updated, false)
+            .await
+            .unwrap()
+            .unwrap(),
+        updated
+    );
+    assert_eq!(fixture.state.lock().unwrap().created_sandboxes.len(), 1);
+
+    // Policy drift and ownership checks still trigger on encoded snapshots.
+    {
+        let mut state = fixture.state.lock().unwrap();
+        let revisions = state.policy_revisions.get_mut(&updated["id"]).unwrap();
+        let mut drifted = revisions.last().unwrap().clone();
+        drifted.version += 1;
+        drifted.policy_hash = "fixture:drifted".into();
+        drifted.policy.as_mut().unwrap().network_policies.clear();
+        revisions.push(drifted);
+    }
+    assert!(matches!(
+        client.read("sandbox", &updated, false).await,
+        Err(ObservationError::BindingMismatch)
+    ));
+}
+
+/// An existing deployment stored as plain JSON transitions cleanly through
+/// inline compressed and multi-part snapshots and back to plain JSON, clearing
+/// stale part annotations on shrink and on failed-load rollback, and rejecting
+/// corrupt or incomplete stored pieces.
+#[tokio::test]
+async fn policy_snapshots_transition_across_plain_inline_and_multipart_with_cleanup() {
+    let fixture = Fixture::start().await;
+    let client = client(&fixture, Arc::new(EnvironmentSecrets));
+
+    // Start from an existing legacy plain JSON deployment.
+    let plain = create_sandbox(&client, "explicit-policy").await;
+    let key = key(&plain);
+    {
+        let state = fixture.state.lock().unwrap();
+        let annotations = &state.sandboxes[&key].metadata.as_ref().unwrap().annotations;
+        assert_eq!(annotations[agent::POLICY], plain["policy_json"]);
+        assert!(
+            !annotations
+                .keys()
+                .any(|k| k.starts_with(policy_snapshot::PART_PREFIX))
+        );
+    }
+
+    // Grow in place from plain JSON to a multi-part compressed snapshot.
+    let mut multipart_target = plain.clone();
+    let multipart_json = large_policy_json(&plain, 75, true);
+    multipart_target.insert("policy_json".into(), multipart_json.clone());
+    let (_, desired, replaced) = plan_policy(&plain, &multipart_target);
+    assert!(!replaced);
+    let result = client.update("sandbox", &desired, &plain).await;
+    assert!(result.error().is_none(), "{:?}", result.error());
+    let multipart = result.into_parts().0.unwrap();
+    assert_eq!(multipart["policy_json"], multipart_json);
+    let part_count = {
+        let state = fixture.state.lock().unwrap();
+        let annotations = &state.sandboxes[&key].metadata.as_ref().unwrap().annotations;
+        let parts: Vec<_> = annotations
+            .iter()
+            .filter(|(k, v)| k.starts_with(policy_snapshot::PART_PREFIX) && !v.is_empty())
+            .collect();
+        assert!(
+            parts.len() >= 2,
+            "expected multi-part storage, got {} parts",
+            parts.len()
+        );
+        parts.len()
+    };
+    assert_eq!(
+        client
+            .read("sandbox", &multipart, false)
+            .await
+            .unwrap()
+            .unwrap(),
+        multipart
+    );
+
+    // Shrink in place back to plain JSON; all stale multi-part values must be cleared.
+    let (_, desired_plain, replaced) = plan_policy(&multipart, &plain);
+    assert!(!replaced);
+    let result = client.update("sandbox", &desired_plain, &multipart).await;
+    assert!(result.error().is_none(), "{:?}", result.error());
+    let shrunk = result.into_parts().0.unwrap();
+    assert_eq!(shrunk["policy_json"], plain["policy_json"]);
+    {
+        let state = fixture.state.lock().unwrap();
+        let annotations = &state.sandboxes[&key].metadata.as_ref().unwrap().annotations;
+        assert_eq!(annotations[agent::POLICY], plain["policy_json"]);
+        for i in 0..part_count {
+            let k = policy_snapshot::part_key(i);
+            assert_eq!(
+                annotations.get(&k).map(String::as_str),
+                Some(""),
+                "stale part {k} was not cleared"
+            );
+        }
+    }
+    assert_eq!(
+        client
+            .read("sandbox", &shrunk, false)
+            .await
+            .unwrap()
+            .unwrap(),
+        shrunk
+    );
+
+    // A failed-load rollback from multi-part back to plain JSON also clears stale parts.
+    let (_, desired_fail, _) = plan_policy(&shrunk, &multipart_target);
+    fixture.state.lock().unwrap().policy_loads = [proto::PolicyStatus::Failed].into();
+    let (rolled_back, error) = client
+        .update("sandbox", &desired_fail, &shrunk)
+        .await
+        .into_parts();
+    assert!(matches!(
+        error,
+        Some(ObservationError::SandboxConfigurationRejected { .. })
+    ));
+    let rolled_back = rolled_back.unwrap();
+    assert_eq!(rolled_back["policy_json"], plain["policy_json"]);
+    {
+        let state = fixture.state.lock().unwrap();
+        let annotations = &state.sandboxes[&key].metadata.as_ref().unwrap().annotations;
+        assert!(
+            annotations
+                .iter()
+                .filter(|(k, _)| k.starts_with(policy_snapshot::PART_PREFIX))
+                .all(|(_, v)| v.is_empty()),
+            "rollback left non-empty stale parts behind"
+        );
+    }
+
+    // A lost update reply for a multi-part update recovers cleanly on next read.
+    let (_, desired_lost, _) = plan_policy(&rolled_back, &multipart_target);
+    fixture.state.lock().unwrap().lose_policy_update = true;
+    let (state, error) = client
+        .update("sandbox", &desired_lost, &rolled_back)
+        .await
+        .into_parts();
+    assert!(error.is_some());
+    assert!(state.is_none());
+    let recovered = client
+        .read("sandbox", &rolled_back, false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(recovered["policy_json"], multipart_json);
+
+    // Corrupting or dropping a stored part fails readback clearly.
+    let saved_annotations = fixture.state.lock().unwrap().sandboxes[&key]
+        .metadata
+        .as_ref()
+        .unwrap()
+        .annotations
+        .clone();
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .sandboxes
+        .get_mut(&key)
+        .unwrap()
+        .metadata
+        .as_mut()
+        .unwrap()
+        .annotations
+        .remove(&policy_snapshot::part_key(1));
+    assert_eq!(
+        client.read("sandbox", &recovered, false).await,
+        Err(ObservationError::Incomplete)
+    );
+
+    // Restoring annotations and injecting an extra stale part also fails clearly.
+    {
+        let mut state = fixture.state.lock().unwrap();
+        let annotations = &mut state
+            .sandboxes
+            .get_mut(&key)
+            .unwrap()
+            .metadata
+            .as_mut()
+            .unwrap()
+            .annotations;
+        *annotations = saved_annotations;
+        annotations.insert(policy_snapshot::part_key(part_count), "stale".into());
+    }
+    assert_eq!(
+        client.read("sandbox", &recovered, false).await,
+        Err(ObservationError::Incomplete)
+    );
+}
+
+/// Policies whose encoded snapshot exceeds OpenShell's bounded metadata limits
+/// are rejected before touching the gateway.
+#[tokio::test]
+async fn an_oversized_policy_snapshot_is_rejected_before_reaching_the_gateway() {
+    let fixture = Fixture::start().await;
+    let client = client(&fixture, Arc::new(EnvironmentSecrets));
+    let rows = fixture_rows("explicit-policy");
+    let (sandboxes, others): (Vec<_>, Vec<_>) =
+        rows.into_iter().partition(|(kind, _)| *kind == "sandbox");
+    create(&client, &others).await;
+    let effects_before = fixture.state.lock().unwrap().effects;
+
+    let mut oversized = sandboxes[0].1.clone();
+    // Valid PolicyInput whose incompressible payload exceeds MAX_PART_COUNT.
+    oversized.insert(
+        "policy_json".into(),
+        large_policy_json(&oversized, 1100, true),
+    );
+    let result = client.ensure("sandbox", &oversized).await;
+    assert_eq!(
+        result.error(),
+        Some(ObservationError::SandboxConfigurationRejected {
+            reason: policy_snapshot::SNAPSHOT_TOO_LARGE
+        })
+    );
+    assert_eq!(fixture.state.lock().unwrap().effects, effects_before);
+}

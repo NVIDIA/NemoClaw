@@ -200,6 +200,13 @@ pub(super) fn validate_sandbox_inputs(
             "policy grants must have unique names",
         ));
     }
+    let other_annotation_bytes = given("launch_json")
+        .map_or(0, |launch| agent::LAUNCH.len() + launch.len())
+        + given(crate::POLICY_AUTHORITY).map_or(0, |authority| {
+            crate::POLICY_AUTHORITY_ANNOTATION.len() + authority.len()
+        });
+    crate::policy_snapshot::validate_for_plan(encoded, other_annotation_bytes)
+        .map_err(|error| InputError::at("policy_json", error))?;
     // The launch's policy applies unless the sandbox authors one.
     let Some(launch) = given("launch_json") else {
         return Ok(());
@@ -265,6 +272,22 @@ mod grant_name_tests {
                 &["policy_json"]
             )
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn oversized_policy_snapshots_are_rejected_when_planning() {
+        let mut grants = Vec::new();
+        for i in 0..7000 {
+            grants.push(grant(&format!("grant-{i:04}")));
+        }
+        let oversized = row(json!(grants));
+        assert!(oversized["policy_json"].len() > crate::policy_snapshot::MAX_UNCOMPRESSED_BYTES);
+        let error = validate_sandbox_inputs(&oversized, &[]).unwrap_err();
+        assert_eq!(error.field, Some("policy_json"));
+        assert!(
+            error.reason.contains("exceeding"),
+            "unexpected plan error: {error:?}"
         );
     }
 }
