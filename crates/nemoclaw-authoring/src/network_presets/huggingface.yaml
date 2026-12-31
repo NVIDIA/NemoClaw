@@ -3,6 +3,10 @@
 # Adapted from NVIDIA/NemoClaw at 81c5269ee4974f632c582521931a79f84b74e771:
 # nemoclaw-blueprint/policies/presets/huggingface.yaml.
 # Kept endpoint restrictions; replaced Classic executable paths with v1 image paths.
+# Replaced cdn-lfs.huggingface.co, which no longer resolves, with the hf.co
+# subdomains that huggingface.co redirects file downloads to. Hugging Face
+# recommends the suffix over single hosts, because those hosts change:
+# https://huggingface.co/docs/hub/models-downloading#downloading-behind-a-proxy-or-firewall
 name: huggingface
 description: Hugging Face Hub, LFS, and Inference API access
 grant:
@@ -15,7 +19,7 @@ grant:
     - allow:
         method: GET
         path: "/**"
-  - host: cdn-lfs.huggingface.co
+  - host: "**.hf.co"
     port: 443
     protocol: rest
     enforcement: enforce
