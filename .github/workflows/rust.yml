@@ -24,6 +24,11 @@ on:
         type: choice
         options: [ci, brev, hcl]
         default: ci
+      brev-case:
+        description: With brev, the Brev case to run (openclaw-cpu or deepagents-l4).
+        type: choice
+        options: [openclaw-cpu, deepagents-l4]
+        default: openclaw-cpu
       post_to_slack:
         description: Send a Slack preview for a selective Brev or HCL run.
         type: boolean
@@ -75,6 +80,7 @@ jobs:
     with:
       full: ${{ github.event_name != 'pull_request' }}
       suite: ${{ inputs.suite || '' }}
+      brev-case: ${{ inputs.brev-case || '' }}
       hcl-target: ${{ inputs.hcl-target || 'rtx-pro-6000' }}
   # Each platform runs its test layers: Unit, Contract, and Integration, and, on
   # Linux when the plan selects the live suites, E2E. Linux AMD64 also runs
@@ -262,6 +268,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.suite == 'brev'
     uses: ./.github/workflows/brev-host.yml
+    with:
+      case: ${{ needs.plan.outputs.brev_case }}
     secrets: inherit
   brev:
     needs: [plan, linux_amd64, brev-host]
@@ -271,6 +279,7 @@ jobs:
     uses: ./.github/workflows/brev.yml
     with:
       instance: ${{ needs.brev-host.outputs.instance }}
+      case: ${{ needs.plan.outputs.brev_case }}
       ready: ${{ needs.brev-host.result == 'success' && needs.linux_amd64.result == 'success' }}
       tests: ${{ needs.linux_amd64.outputs.lifecycle-artifact }}
       bundle: ${{ needs.linux_amd64.outputs.bundle-artifact }}
