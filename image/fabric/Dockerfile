@@ -438,12 +438,13 @@ RUN mkdir -p /opt/pi/adapters/typescript \
 FROM interactive AS pi
 COPY --from=sources --chmod=u=rwX,go=rX /pi-LICENSE /opt/nemoclaw/source/pi/
 COPY --from=pi-build /opt/pi /opt/fabric-source
+COPY --from=switchyard-assets /opt/nemo-relay /opt/nemo-relay
 # Fabric discovery skips symlinked directories, so link only the descriptor.
 # Its runner script resolves beside the real file under /opt/fabric-source.
 RUN mkdir -p /opt/fabric/share/nemo-fabric/adapters/pi \
     && ln -s /opt/fabric-source/adapters/typescript/pi/pi.fabric-adapter.json \
         /opt/fabric/share/nemo-fabric/adapters/pi/pi.fabric-adapter.json \
-    && printf '%s\n' '{"nvidia.fabric.pi": {"files": ["/opt/fabric-source"], "binaries": ["node"]}}' > /opt/nemoclaw/adapters.json
+    && printf '%s\n' '{"nvidia.fabric.pi": {"files": ["/opt/fabric-source", "/opt/nemo-relay/plugins/switchyard"], "binaries": ["node"]}}' > /opt/nemoclaw/adapters.json
 USER node
 
 FROM common-wheels AS opencode-build
