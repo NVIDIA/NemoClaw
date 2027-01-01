@@ -32,6 +32,7 @@ Use the linked configuration's family README and the [shared run procedure](../R
 - [hermes-dgx-spark.yaml](../platforms/docker/vllm/dgx-spark/hermes-dgx-spark.yaml)
 - [hermes-dgx-station.yaml](../platforms/docker/vllm/dgx-station/hermes-dgx-station.yaml)
 - [hermes-windows-wsl2-rtx-spark.yaml](../platforms/docker/vllm/rtx-spark-wsl2/hermes-windows-wsl2-rtx-spark.yaml)
+- [hermes-vllm.yaml](../platforms/kubernetes/gpu-autoscaling-k8s/hermes-vllm.yaml)
 - [two-runtimes.yaml](../platforms/kubernetes/gpu-autoscaling/two-runtimes.yaml)
 - [hosted-nvidia.yaml](../platforms/kubernetes/hosted-inference/hosted-nvidia.yaml)
 - [managed-oidc.yaml](../platforms/kubernetes/managed-oidc.yaml)

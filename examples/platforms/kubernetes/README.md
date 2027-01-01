@@ -22,6 +22,7 @@ Choose an example, copy it to your own deployment directory, and replace the val
 | [external-gateway/](external-gateway/README.md) | External, which its operator installs | None: chart values and manifests for the gateway itself | A production gateway for `external-gateway.yaml`: two replicas on PostgreSQL, certificates from cert-manager, OIDC tokens, metrics, and a Gateway API listener or OpenShift Route |
 | [Multi-tenancy](multi-tenancy/README.md) | External, OIDC | One Hermes agent per team on hosted NVIDIA inference | Apply one tenant inventory and a shared template, let one team change its assistant through Git, and add a team while preserving existing namespaces and data |
 | [gpu-autoscaling/](gpu-autoscaling/README.md) | Managed, `development` or `oidc` profile | OpenClaw and Hermes on GPU inference pods that Kubernetes scales | One sandbox per user on a shared, autoscaled model Service, with a load script |
+| [gpu-autoscaling-k8s/](gpu-autoscaling-k8s/README.md) | Managed, `development` or `oidc` profile | OpenClaw + Ollama, Hermes + vLLM, Deep Agents + NIM, and mixed OpenClaw + Ollama with Hermes + vLLM | Kubernetes HPA on GPU inference, including large models that use more than one GPU per replica |
 
 [OpenShift examples](../openshift/README.md) holds `published-route.yaml` and the OpenShift versions of `managed-development.yaml` and `external-gateway.yaml`.
 [Deploying to OpenShift](../../../docs/build-deploy/openshift.md) describes what differs on OpenShift.

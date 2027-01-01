@@ -69,6 +69,7 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 ## nvidia/NVIDIA-Nemotron-3-Nano-4B-FP8
 
+- [hermes-vllm.yaml](../platforms/kubernetes/gpu-autoscaling-k8s/hermes-vllm.yaml)
 - [two-runtimes.yaml](../platforms/kubernetes/gpu-autoscaling/two-runtimes.yaml)
 
 ## nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4

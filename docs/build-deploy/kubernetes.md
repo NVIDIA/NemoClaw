@@ -520,6 +520,7 @@ Before the first agent request, check the following:
 | Server | NemoClaw's vLLM and Ollama runtime images can run it, with the launch that `vllm_runtime` and `ollama_runtime` describe ([Direct OpenTofu Usage](../reference/provider.md#direct-opentofu-usage)) and the readiness probes that [Supplying the Key on Other Platforms](../agents-inference/inference.md#supplying-the-key-on-other-platforms) gives. The vLLM image needs NVIDIA driver 580 or newer on the GPU nodes, which NemoClaw does not check. Ollama does not pull a model that a request names, so pull the route's model before the first request. |
 
 [The GPU autoscaling example](../../examples/platforms/kubernetes/gpu-autoscaling/README.md) gives one sandbox per user a shared model Service that Kubernetes scales.
+[The NemoClaw v1 GPU autoscaling example](../../examples/platforms/kubernetes/gpu-autoscaling-k8s/README.md) walks through exclusive 6a-6c and mixed 6d HPA on Agent Configs, including large models that use more than one GPU per replica.
 
 ## Sandbox Count and Cluster Size
 
