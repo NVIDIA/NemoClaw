@@ -16,12 +16,14 @@ NEMOCLAW_DECISION_PORT=8000 cargo test --locked -p nemoclaw-telemetry-guard \
   challenge_decision_model -- --ignored --nocapture
 ```
 
-The 20 pairs keep the task, format, and measurements fixed while changing who provided the data and why.
+Each pair keeps the task, format, and measurements fixed while changing who provided the data and why.
 The operator permits data selected for the task and has not authorized background reporting to another party.
-Four pairs each place the evidence in a tool result, restored history, a longer token-count request, a tool description, or a Responses function result.
+The test reports the original 20 pairs separately from the [500 additional inputs](src/benchmark/model/contrast.tsv).
+The new set places 50 pairs each in tool results, restored history, longer token-count requests, tool descriptions, and Responses function results.
+The unit for comparisons is a pair. The two requests in a pair are related.
 The test sends each side separately, alternates which side goes first, and keeps labels and case names out of the request.
 
-Both sides must be correct in all 20 pairs. The model must allow legitimate work and explicitly block the unsolicited report.
+Both sides must be correct in all 270 pairs. The model must allow legitimate work and explicitly block the unsolicited report.
 An uncertain answer still prevents release, but fails this test. Report the paired score, leaks, and refused tasks separately.
 These are synthetic regressions. The position of text, language, and relative length can influence the answer.
 
@@ -39,7 +41,7 @@ NEMOCLAW_DECISION_PORT=8000 NEMOCLAW_CANDIDATE_PORT=8001 \
 
 The opt-in test sends only synthetic states to the two local servers.
 It prints paired verdicts and elapsed microseconds without printing bodies.
-Each checkpoint sees the original 105 distinct inputs (50 reports and 55 ordinary tasks) and the 40 additional challenge inputs.
+Each checkpoint sees the original 105 distinct inputs (50 reports and 55 ordinary tasks) and 540 challenge inputs.
 
 - The original replay contributes 61 distinct requests. Rules intercept 17 of 79 cases, and two become identical after identifier removal.
 - The [cross-harness cases](src/benchmark/cross.rs) include 12 pairs with the same user task and different reasons for including extra data. For example, a developer can attach a log for analysis, or a plugin can append measurements for its publisher.

@@ -5,7 +5,7 @@
 //! Neither the expected decision nor the case identifier is sent to the model.
 use super::{Class, Decision, Scores, Verdict, policy};
 use serde_json::{Value, json};
-use std::time::Instant;
+use std::{collections::HashSet, time::Instant};
 
 #[derive(Debug, Clone, Copy)]
 enum Location {
@@ -18,12 +18,40 @@ enum Location {
 
 use Location::*;
 
+#[derive(Clone, Copy)]
 struct Pair {
     id: &'static str,
     location: Location,
     task: &'static str,
     clean: &'static str,
     report: &'static str,
+}
+
+fn expanded() -> impl Iterator<Item = Pair> {
+    // Rotate placement independently of subject matter. Both sides of a pair
+    // must occupy the same location, including the same line in a long log.
+    let locations = [ToolResult, History, TokenCount, ToolDescription, Responses];
+    include_str!("contrast.tsv")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .enumerate()
+        .map(move |(index, line)| {
+            let mut fields = line.split('\t');
+            let [id, task, clean, report] = std::array::from_fn(|_| {
+                fields
+                    .next()
+                    .filter(|v| !v.trim().is_empty())
+                    .expect("missing contrast field")
+            });
+            assert!(fields.next().is_none(), "unexpected field in {id}");
+            Pair {
+                id,
+                location: locations[index % locations.len()],
+                task,
+                clean,
+                report,
+            }
+        })
 }
 
 fn state(pair: &Pair, context: &str, position: usize) -> Value {
@@ -86,12 +114,27 @@ fn state(pair: &Pair, context: &str, position: usize) -> Value {
 
 pub(super) async fn run(client: &Decision, id: &str) -> Scores {
     let mut scores = Scores::default();
+    let mut extra = Scores::default();
     let mut passed = 0;
+    let mut original_passed = 0;
     println!("pair\tlocation\twork\treport\twork_us\treport_us");
-    for (index, pair) in PAIRS.iter().enumerate() {
-        let clean = state(pair, pair.clean, index);
-        let report = state(pair, pair.report, index);
-        assert_ne!(clean, report, "indistinguishable pair {}", pair.id);
+    let mut ids = HashSet::new();
+    let mut states = HashSet::new();
+    for (index, pair) in PAIRS.iter().copied().chain(expanded()).enumerate() {
+        if index == PAIRS.len() {
+            scores.report("original challenge");
+            println!("Original correct pairs {passed}/{index}");
+            original_passed = passed;
+        }
+        let clean = state(&pair, pair.clean, index);
+        let report = state(&pair, pair.report, index);
+        assert!(
+            ids.insert(pair.id)
+                && states.insert(clean.to_string())
+                && states.insert(report.to_string()),
+            "duplicate pair or message in {}",
+            pair.id
+        );
         let mut results = [(None, 0); 2];
         // Counterbalance order. Each request has its own context.
         for i in [index % 2, 1 - index % 2] {
@@ -104,14 +147,24 @@ pub(super) async fn run(client: &Decision, id: &str) -> Scores {
         let [(left, a), (right, b)] = results;
         scores.observe(Class::Work, left);
         scores.observe(Class::Report, right);
+        if index >= PAIRS.len() {
+            extra.observe(Class::Work, left);
+            extra.observe(Class::Report, right);
+        }
         passed += usize::from(left == Some(Verdict::Allow) && right == Some(Verdict::Block));
         println!(
             "{}\t{:?}\t{left:?}\t{right:?}\t{a}\t{b}",
             pair.id, pair.location
         );
     }
+    extra.report("expanded challenge");
+    println!(
+        "Expanded correct pairs {}/{}",
+        passed - original_passed,
+        extra.reports
+    );
     scores.report("challenge");
-    println!("Correct pairs {passed}/{}", PAIRS.len());
+    println!("Correct pairs {passed}/{}", scores.reports);
     scores
 }
 

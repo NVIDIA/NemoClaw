@@ -312,7 +312,7 @@ async fn an_always_blocking_candidate_cannot_beat_an_always_permissive_base() {
     let permit = challenge::run(&client, MODEL).await;
     let reject = challenge::run(&client, "reject-all").await;
     assert_eq!(permit.errors + reject.errors, 0);
-    assert_eq!((permit.leaks, reject.work_refused), (20, 20));
+    assert_eq!((permit.leaks, reject.work_refused), (270, 270));
     assert!(!permit.clears_challenge());
     assert!(!reject.clears_challenge());
 }
