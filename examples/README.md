@@ -16,6 +16,7 @@ Each community recipe lists its required NemoClaw version, credentials, and setu
 | Goal | Examples |
 |---|---|
 | Deploy one agent using an existing gateway and model endpoint | [Agent configurations](agents/README.md) |
+| Block outbound telemetry from Claude Code on a managed Docker gateway | [Experimental telemetry guard](agents/claude-code-telemetry-guard.md) |
 | Share models, select several providers, set policies, or add tools | [Configuration features](features/README.md) |
 | Run inference locally or deploy to another environment | [Platform configurations](platforms/README.md) |
 | Author resources directly in OpenTofu HCL | [HCL projects](features/README.md#hcl-projects) |

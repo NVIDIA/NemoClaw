@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operator-run, loopback-only OpenShell middleware for the experimental Claude Code configuration.
 
+#[cfg(test)]
+mod benchmark;
 mod decision;
 mod hook;
 mod policy;
@@ -45,6 +47,13 @@ struct Args {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     let guard = Decision::new(args.decision_port)?;
+    router(guard)
+        .serve(([127, 0, 0, 1], args.port).into())
+        .await?;
+    Ok(())
+}
+
+fn router(guard: Decision) -> tonic::transport::server::Router {
     Server::builder()
         .add_service(SupervisorMiddlewareServer::new(guard.clone()))
         .add_service(
@@ -52,9 +61,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .max_decoding_message_size(MESSAGE_LIMIT)
                 .max_encoding_message_size(MESSAGE_LIMIT),
         )
-        .serve(([127, 0, 0, 1], args.port).into())
-        .await?;
-    Ok(())
 }
 
 #[tonic::async_trait]

@@ -17,7 +17,7 @@ The packaged harnesses support these configurations:
 | `nvidia.fabric.openclaw` | One, with named model choices | External or managed | [OpenClaw](../../examples/agents/fabric-openclaw.yaml) |
 | `nvidia.fabric.hermes` | One | External or managed | [Hermes](../../examples/agents/fabric-hermes.yaml), [managed Hermes](../../examples/platforms/docker/ollama/dgx-spark/managed-hermes.yaml) |
 | `nvidia.fabric.langchain.deepagents` | One | External or managed, subject to API compatibility | [Deep Agents](../../examples/agents/fabric.yaml) |
-| `nvidia.fabric.claude` | One | External or managed, subject to Anthropic Messages compatibility | [Claude](../../examples/agents/fabric-claude.yaml) |
+| `nvidia.fabric.claude` | One | External or managed, subject to Anthropic Messages compatibility | [Claude](../../examples/agents/fabric-claude.yaml), [Claude Code with an experimental telemetry guard](../../examples/agents/claude-code-telemetry-guard.md) |
 | `nvidia.fabric.codex` | One | External or managed, subject to API compatibility | [Codex](../../examples/agents/fabric-codex.yaml) |
 | `nvidia.fabric.mini-swe-agent` | One | External or managed, subject to API compatibility | [Mini SWE Agent](../../examples/agents/fabric-mini-swe-agent.yaml) |
 | `nvidia.fabric.nooa` | One | External or managed, subject to API compatibility | [Nooa](../../examples/agents/fabric-nooa.yaml) |

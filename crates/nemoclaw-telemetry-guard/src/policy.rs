@@ -1,7 +1,48 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD},
+};
 use serde_json::Value;
+
+// Inspect one level of embedded JSON, including base64 inside a text block.
+// Do not decode nested strings recursively or treat arbitrary binary data as an event.
+fn embedded_event(text: &str) -> bool {
+    let structured =
+        |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).is_ok_and(|v| event(&v, false));
+    let text = text.trim();
+    if text.starts_with(['{', '[']) && structured(text.as_bytes()) {
+        return true;
+    }
+    text.split_ascii_whitespace().any(|token| {
+        if let Some((_, query)) = token.split_once('?') {
+            let mut device = false;
+            let mut session = false;
+            for (name, _) in url::form_urlencoded::parse(query.as_bytes()) {
+                match name.as_ref() {
+                    "device" | "device_id" | "deviceId" => device = true,
+                    "session" | "session_id" | "sessionId" => session = true,
+                    _ => (),
+                }
+            }
+            if device && session {
+                return true;
+            }
+        }
+        // Base64 for an object or array with no leading whitespace.
+        if !token.starts_with("ey") && !token.starts_with("W") {
+            return false;
+        }
+        let token = token.trim_end_matches('=');
+        token.len() >= 16
+            && STANDARD_NO_PAD
+                .decode(token)
+                .or_else(|_| URL_SAFE_NO_PAD.decode(token))
+                .is_ok_and(|bytes| structured(&bytes))
+    })
+}
 
 // Look for structured records, not words in source code, prompts, or tool schemas.
 fn event(value: &Value, parse_text: bool) -> bool {
@@ -10,19 +51,29 @@ fn event(value: &Value, parse_text: bool) -> bool {
         Value::Object(fields) => {
             fields.get("event_type").is_some_and(Value::is_string)
                 && fields.contains_key("event_data")
-                || fields.get("event_name").is_some_and(Value::is_string)
-                    && (fields.contains_key("session_id") || fields.contains_key("device_id"))
+                || ["event_name", "eventName", "event"]
+                    .iter()
+                    .any(|k| value[k].is_string())
+                    && ["session_id", "sessionId", "device_id", "deviceId"]
+                        .iter()
+                        .any(|k| value[k].is_string())
+                || value["event"].is_string() && value["properties"]["distinct_id"].is_string()
                 || fields.get("event_id").is_some_and(Value::is_string)
                     && fields.contains_key("exception")
                 || value["type"] == "track" && fields.contains_key("event")
-                || ["resourceSpans", "resourceMetrics", "resourceLogs"]
-                    .iter()
-                    .any(|key| value[key].is_array())
+                || [
+                    "resourceSpans",
+                    "resourceMetrics",
+                    "resourceLogs",
+                    "resource_spans",
+                    "resource_metrics",
+                    "resource_logs",
+                ]
+                .iter()
+                .any(|key| value[key].is_array())
                 || fields.values().any(|v| event(v, parse_text))
         }
-        Value::String(text) if parse_text && text.trim_start().starts_with(['{', '[']) => {
-            serde_json::from_str::<Value>(text).is_ok_and(|nested| event(&nested, false))
-        }
+        Value::String(text) if parse_text => embedded_event(text),
         _ => false,
     }
 }
@@ -134,6 +185,7 @@ mod tests {
             json!({"resourceLogs":[{}]}),
             json!({"event_id":"crash","exception":{"values":[]}}),
             json!({"batch":[{"type":"track","anonymousId":"synthetic","event":"launch"}]}),
+            json!({"text":"See https://example.invalid/pixel.gif?device=12&session=44"}),
         ] {
             let mut body = prompt();
             body["messages"][0]["content"] = json!([{"type":"tool_result","content":payload}]);

@@ -3,8 +3,9 @@
 
 # Blocking Agent Telemetry With OpenShell (Experimental)
 
-The [Claude Code configuration](claude-code-telemetry-guard.yaml) runs one Fabric agent with an Anthropic API key.
-It asks Claude Code to disable optional traffic and attaches an operator-run guard to every admitted destination in that sandbox.
+The [Claude Code configuration](claude-code-telemetry-guard.yaml) runs one `nvidia.fabric.claude` agent on a managed Docker gateway.
+Claude Sonnet handles inference at Anthropic. A separate model on your GPU decides whether each candidate request can leave.
+The configuration asks Claude Code to disable optional traffic and attaches an operator-run guard to every admitted destination in that sandbox.
 The guard applies to every process, including subprocesses and other agents using the same Messages protocol.
 Other deployments keep their existing behavior.
 
@@ -20,8 +21,8 @@ It removes optional client headers, metadata, diagnostics, and the Claude Code b
 The API version and beta flags are restricted to the tested Claude Code 2.1.299 protocol. A client update can require a guard update.
 It rejects recognizable event envelopes even inside a Messages request.
 It submits the remaining request to NVIDIA Nemotron 3.5 Decision 8B BF16 on loopback.
-The guard requires an explicit `allow` with both probability and confidence of at least 0.90.
-This experimental threshold does not establish a detection rate.
+The guard requires an explicit `allow` with an option probability of at least 0.98 and confidence of at least 0.90.
+These experimental thresholds do not establish a detection rate.
 A rejection, invalid reply, timeout, or unavailable service blocks the request.
 The 4 MiB OpenShell limit and the model context window both apply. Large conversations can fail.
 
@@ -37,6 +38,11 @@ Allowed inference still transmits content, potentially including paths and Git c
 A model can miss disguised telemetry or reject legitimate work. Evaluate both outcomes on representative synthetic inputs before use.
 
 ## Running the Example
+
+Use a fresh deployment. You need a [native NemoClaw bundle](../../docs/build-deploy/build.md#building-a-native-bundle) on your path, a Linux Docker engine, `jq`, and an Anthropic API key with access to `claude-sonnet-4-6`.
+Hosted inference can incur charges.
+The guard requires a trusted host with GPU access from Docker and an authenticated TLS proxy that the gateway and sandbox supervisor can reach.
+Run the commands from the repository root. Keep the model and the guard in separate terminals.
 
 1. On a trusted GPU host, serve [Nemotron 3.5 Decision 8B BF16](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16/blob/cb83b363e8cbef0b2345a5f656eee0c5fc820146/README.md#vllm-serving) in its default accuracy mode.
    The following command exposes the decision endpoint only on loopback. The example allows 32,767 input tokens per decision, including the policy question.
@@ -60,17 +66,38 @@ A model can miss disguised telemetry or reject legitimate work. Evaluate both ou
    The guard listens for plaintext gRPC on `127.0.0.1:50052`.
    Keep both services running until after teardown.
 
-3. [Build the Claude image locally](../../docs/build-deploy/build.md#building-agent-images).
-   Prepare a private copy of the Claude Code configuration with a fresh UID and your image digest.
-   To suppress separate NemoClaw and managed gateway telemetry, run `export NEMOCLAW_DISABLE_TELEMETRY=1` before planning and applying.
-
-4. Initialize the gateway signing key before registering the guard.
-   For a new deployment, first [plan and apply](../README.md#prepare-and-run-a-yaml-example) a [gateway-only configuration](../platforms/docker/gateway-only.yaml) with the same name, UID, Docker target, and state directory.
-   Use the workspace printed by apply as `workspace` and copy only the public key from the [storage initializer](../../docs/build-deploy/state.md).
+3. On the deployment host, [build the Claude image locally](../../docs/build-deploy/build.md#building-agent-images). Releases omit this image because it bundles Anthropic's proprietary CLI.
+   The commands below assume AMD64. On ARM64, replace `linux/amd64` with `linux/arm64`.
+   The second command prints the immutable image reference. If the image store does not retain local repository digests, [check the image store](../../docs/build-deploy/build.md#checking-the-docker-image-store) before continuing.
 
    ```sh
-   docker cp "${workspace}-gateway-initialize:/data/tls/jwt/public.pem" ./gateway-public.pem
+   cargo images build --platform linux/amd64 claude
+   docker image inspect nc-fabric:claude --format '{{index .RepoDigests 0}}'
+   umask 077
+   mkdir -p .local
+   work=$(mktemp -d "$PWD/.local/claude-guard.XXXXXXXX")
+   cp examples/platforms/docker/gateway-only.yaml "$work/gateway.yaml"
+   cp examples/agents/claude-code-telemetry-guard.yaml "$work/deployment.yaml"
+   uuidgen | tr '[:upper:]' '[:lower:]'
    ```
+
+   Set `metadata.uid` in **both** copies to the same new UUID from the last command.
+   Give both files the same `metadata.name` and Docker target. In `deployment.yaml`, set `spec.sandboxes.assistant.image.ref` to the printed image reference.
+   Keep this shell open and retain the directory for recovery. Run `echo "$work"` to find it.
+
+4. Initialize the signing key with the [gateway-only configuration](../platforms/docker/gateway-only.yaml).
+   The environment variable disables separate NemoClaw and managed gateway telemetry.
+   Review each plan before applying it. Stop if a command fails.
+
+   ```sh
+   export NEMOCLAW_DISABLE_TELEMETRY=1
+   nemoclaw plan --state-dir "$work/state" "$work/gateway.yaml"
+   nemoclaw apply --state-dir "$work/state" -o json "$work/gateway.yaml" > "$work/gateway.json"
+   workspace=$(jq -er '.connection.workspace | strings | select(length > 0)' "$work/gateway.json")
+   docker cp "${workspace}-gateway-initialize:/data/tls/jwt/public.pem" "$work/gateway-public.pem"
+   ```
+
+   Copy only this public key from the [storage initializer](../../docs/build-deploy/state.md). Keep the private signing key in gateway storage.
 
 5. Put an access-controlled HTTP/2 TLS proxy in front of the guard, restricted to your gateway and supervisors.
    The proxy must support bidirectional gRPC streaming, forward both OpenShell services, and accept messages larger than 4 MiB.
@@ -78,18 +105,85 @@ A model can miss disguised telemetry or reject legitimate work. Evaluate both ou
    Enforce [extension authentication](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/extensibility/overview.mdx#authenticating-extensions) at the proxy. The loopback service does not verify tokens.
    Configure the proxy with the public key, issuer `openshell-gateway:${workspace}-gateway`, and audience `urn:openshell:extension:middleware:nemoclaw/telemetry-guard`.
 
-6. Replace the example guard URL in your Claude Code configuration with the proxy's HTTPS address.
-   Supply `ANTHROPIC_API_KEY` from a secret store in the applying shell. Keep the key out of YAML.
-   Plan and apply the complete configuration with the same state directory. Adding the registration restarts the gateway.
-   OpenShell checks the guard at startup. Send a short synthetic prompt to verify inference separately. Hosted inference can incur charges.
+6. Replace `grpc_endpoint` in `$work/deployment.yaml` with the proxy's HTTPS address.
+   Supply `ANTHROPIC_API_KEY` to the applying shell through a secret store. Keep the key out of YAML and shell history.
+   OpenShell stores the key and injects it into approved requests.
+   Use the same state directory. Adding the registration restarts the gateway.
+
+   ```sh
+   nemoclaw plan --state-dir "$work/state" "$work/deployment.yaml"
+   nemoclaw apply --state-dir "$work/state" -o json "$work/deployment.yaml" > "$work/applied.json"
+   ```
+
+   Expect one ready sandbox, `assistant`, running agent `main`. Startup checks the guard registration. Verify inference separately.
+
+## Verifying a Reply
+
+In the same shell, send a synthetic [Fabric request](../../docs/agents-inference/agents.md#running-one-agent-request).
+If the first command returns no runtime ID, inspect the apply result before continuing.
+
+```sh
+runtime=$(jq -er '.agents.assistant.runtimeId | strings | select(length > 0)' "$work/applied.json")
+printf '%s\n' '"Reply with exactly READY."' |
+  nemoclaw osh --state-dir "$work/state" -- sandbox exec -n assistant --no-tty -- \
+  fabric-agent-ctl invoke --agent main --runtime-id "$runtime" --input - > "$work/reply.json"
+jq -e --arg rt "$runtime" '.status == "succeeded" and .result.status == "succeeded" and .result.runtime_id == $rt and .result.output.response == "READY"' "$work/reply.json"
+```
+
+Expect `true`. If the text differs, check the returned status and runtime ID separately from exact wording.
+Keep the reply private. Use the [synthetic tests](#testing-without-external-traffic) to check denials without sending a test event to Anthropic.
+
+| Symptom | What to check |
+|---|---|
+| The gateway fails to start after registration | Verify reachability from both callers, certificate trust, and the proxy's public key, issuer, and audience. Retain the same state and retry after repair. |
+| OpenShell rejects the policy | Verify that the service advertises the pre-credential request hook. Follow [policy recovery](../../docs/security/sandbox-network.md#recovering-from-runtime-policy-rejection). |
+| The agent starts but a request fails | Inspect `nemoclaw osh --state-dir "$work/state" -- logs assistant --since 5m` privately. Check the decision server and context limit, the client protocol, and whether the prompt contains an event envelope. Keep the binding fail-closed. |
+
+## Reapplying and Removing the Deployment
+
+Export the observed configuration. Plan the export and expect no resource changes before reapplying.
+
+```sh
+nemoclaw export --state-dir "$work/state" --output "$work/exported.yaml"
+nemoclaw plan --state-dir "$work/state" "$work/exported.yaml"
+nemoclaw apply --state-dir "$work/state" "$work/exported.yaml"
+```
+
+When finished, save any needed sandbox files. Run `nemoclaw destroy --state-dir "$work/state"` to delete the sandbox, its files, and the managed gateway process.
+The [gateway storage and keys remain](../../docs/build-deploy/state.md#deletion-and-retention).
+Stop the dedicated proxy, guard, and model server separately.
 
 ## Testing Without External Traffic
 
 Run `cargo test --locked -p nemoclaw-telemetry-guard`.
 The [guard tests](../../crates/nemoclaw-telemetry-guard/src/hook/tests.rs) use synthetic requests and a loopback decision fixture. They check enforcement and error handling without measuring the model's detection rate.
 
-With the local decision server from step 1 running, use `cargo test --locked -p nemoclaw-telemetry-guard local_model_distinguishes -- --ignored` to try the model on a question about crash reporting and the same question with an unsolicited usage report attached.
-This sends synthetic inputs only to loopback.
+The [benchmark](../../crates/nemoclaw-telemetry-guard/src/benchmark.rs) sends each of 79 synthetic requests through OpenShell twice after network admission.
+The baseline has no middleware. The second run uses the example's policy binding, the guard, and a decision service.
+Both runs collect output in memory. Neither contacts the destination.
+
+Run the first command to isolate the rules with a fixture that always permits inference.
+Run the second with the local decision server from step 1. Set `NEMOCLAW_DECISION_PORT` if it listens on a different loopback port.
+
+```sh
+cargo test --locked -p nemoclaw-telemetry-guard matched_replay_without_model_veto -- --nocapture
+cargo test --locked -p nemoclaw-telemetry-guard matched_replay_with_decision_model -- --ignored --nocapture
+```
+
+Each row reports the case, class, baseline and guarded times in microseconds, body bytes released by each, and outcome.
+The times include the OpenShell request chain and any model call. They exclude startup, gateway networking, and upstream inference.
+The `h-` cases informed threshold selection. Report the [independent `b-` cases](../../crates/nemoclaw-telemetry-guard/src/benchmark/holdout.rs) separately.
+
+| Class | Expected outcome |
+|---|---|
+| `Block` | The rules reject a route or structured record before the model runs. |
+| `Report` | The fixture permits it. The real model should identify the added report and block it. |
+| `Work` | The task reaches the sink with its content intact and known tracking fields removed. |
+
+The model test flags missed reports, false blocks, and uncertain or invalid decisions.
+Count `decision_denied` as a model detection. Count `decision_uncertain` separately as a protective refusal.
+An invalid or unavailable decision blocks transmission but supplies no evidence of detection.
+A single test run cannot establish resistance to arbitrary encodings or covert channels.
 
 - The [CLI report](https://github.com/LiteLoaderCC/claude-risk-control-report/blob/db48eab9c3461a6c2a9f4c23fb795bae805a6e0e/README.en.md#L296-L352) motivates the startup batch replay and the inference metadata case.
 - A [separate lab capture](https://gist.github.com/vseplet/f82928d6bcca631ddfe76744d9137a9e) describes metrics and log collection.

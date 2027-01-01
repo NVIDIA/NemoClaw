@@ -163,6 +163,10 @@ Follow [policy change constraints](#verifying-and-changing-the-configuration) be
 
 ## Attaching Network Middleware
 
+The [experimental Claude Code example](../../examples/agents/claude-code-telemetry-guard.md) shows how to block telemetry even when an agent sends it to its allowed inference host.
+The guard checks requests before OpenShell adds the API key.
+It needs an operator-run service and a local NVIDIA Nemotron decision model.
+
 OpenShell supervisor middleware inspects a sandbox's admitted HTTP requests, responses, and WebSocket messages, and can allow, change, or block them.
 Using a middleware service takes two steps, with different owners:
 

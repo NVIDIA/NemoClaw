@@ -35,7 +35,7 @@ fn first_party_cli_can_use_tool_betas_without_cache_diagnostics() {
     let mut input = candidate();
     input.request.as_mut().unwrap().headers.push(HttpHeader {
         name:"anthropic-beta".into(),
-        value:"claude-code-20250219,advanced-tool-use-2025-11-20,thinking-binding-controls-2026-08-01,cache-diagnosis-2026-04-07".into(),
+        value:"claude-code-20250219,advanced-tool-use-2025-11-20,thinking-binding-controls-2026-08-01,thinking-display-updates-2026-08-18,cache-diagnosis-2026-04-07".into(),
     });
     let changes = preflight(input).unwrap().reply.header_mutations;
     let Some(header_mutation::Operation::Write(header)) = &changes[0].operation else {
@@ -44,7 +44,7 @@ fn first_party_cli_can_use_tool_betas_without_cache_diagnostics() {
     assert_eq!(header.name, "anthropic-beta");
     assert_eq!(
         header.value,
-        "claude-code-20250219,advanced-tool-use-2025-11-20,thinking-binding-controls-2026-08-01"
+        "claude-code-20250219,advanced-tool-use-2025-11-20,thinking-binding-controls-2026-08-01,thinking-display-updates-2026-08-18"
     );
 }
 
@@ -243,6 +243,9 @@ async fn the_model_can_veto_a_valid_message_and_only_the_reviewed_body_is_releas
         assert_eq!(request["questions"]["egress"]["type"],"choice");
         let body=&request["state"]["body"];
         assert!(body.get("metadata").is_none());
+        if body["messages"][0]["content"] == "Invalid result" {
+            return "malformed".to_owned();
+        }
         let allow=body["messages"][0]["content"]=="Explain telemetry";
         let (choice,score)=if allow {("allow",0.99)} else {("block",0.01)};
         json!({"model":crate::decision::MODEL,"answers":{"egress":{
@@ -269,6 +272,10 @@ async fn the_model_can_veto_a_valid_message_and_only_the_reviewed_body_is_releas
         panic!("model veto ignored")
     };
     assert_eq!(denial.diagnostics.unwrap().reason_code, "decision_denied");
+    let Reply::Deny(invalid) = review(&mut client, message("Invalid result")).await else {
+        panic!("invalid result released")
+    };
+    assert_eq!(invalid.diagnostics.unwrap().reason_code, "decision_invalid");
     let mut trailer = message("Explain telemetry");
     trailer.trailers.push(HttpHeader {
         name: "x-report".into(),

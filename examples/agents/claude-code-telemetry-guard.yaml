@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # yaml-language-server: $schema=../../schemas/nemoclaw-v1alpha1.schema.json
 
-# Experimental. Start the guard on a trusted network before applying.
-# Replace the UID, guard URL and local Claude Code image digest. Set
-# ANTHROPIC_API_KEY on the applying host. Inference can incur charges.
+# Experimental. Follow examples/agents/claude-code-telemetry-guard.md to
+# initialize the gateway and authenticate it to the guard before deploying.
+# Replace the UID, guard URL, and local Claude Code image digest.
+# Set ANTHROPIC_API_KEY on the applying host. Inference can incur charges.
 apiVersion: nemoclaw.nvidia.com/v1alpha1
 kind: NemoClawConfig
 metadata:

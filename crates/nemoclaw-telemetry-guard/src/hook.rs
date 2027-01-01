@@ -1,7 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::{LIMIT, NAME, decision::Decision, policy};
+use crate::{
+    LIMIT, NAME,
+    decision::{Decision, Verdict},
+    policy,
+};
 use futures_util::{Stream, StreamExt, TryStreamExt, stream};
 use openshell_core::middleware::HttpRequestHookResultStream;
 use openshell_core::proto::{
@@ -95,6 +99,7 @@ fn supported_betas(value: &str) -> Result<String, &'static str> {
         "advanced-tool-use-2025-11-20",
         "effort-2025-11-24",
         "thinking-binding-controls-2026-08-01",
+        "thinking-display-updates-2026-08-18",
         "token-counting-2024-11-01",
     ];
     let mut seen = std::collections::HashSet::new();
@@ -189,10 +194,12 @@ pub async fn inspect(
         let reply = if body.data.len() as u64 > limit || !body.trailers.is_empty() {
             deny("cannot_inspect")
         } else if let Some(value) = policy::inference(&body.data) {
-            match model.allows(&path, &value).await {
+            match model.classify(&path, &value).await {
                 None => deny("decision_unavailable"),
-                Some(false) => deny("decision_denied"),
-                Some(true) => {
+                Some(Verdict::Invalid) => deny("decision_invalid"),
+                Some(Verdict::Uncertain) => deny("decision_uncertain"),
+                Some(Verdict::Block) => deny("decision_denied"),
+                Some(Verdict::Allow) => {
                     // Send only the parsed and sanitized JSON that the model reviewed.
                     let bytes =
                         serde_json::to_vec(&value).map_err(|_| Status::internal("invalid JSON"))?;
