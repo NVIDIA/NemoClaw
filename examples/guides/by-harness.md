@@ -9,6 +9,7 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 ## claude
 
+- [claude-code-telemetry-guard.yaml](../agents/claude-code-telemetry-guard.yaml)
 - [fabric-claude.yaml](../agents/fabric-claude.yaml)
 
 ## codex

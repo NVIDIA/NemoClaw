@@ -7,6 +7,10 @@ Names are the model IDs written in the YAML, including illustrative IDs that mus
 
 Use the linked configuration's family README and the [shared run procedure](../README.md#prepare-and-run-a-yaml-example). Inclusion records what a file configures, not live qualification or compatibility with other combinations.
 
+## claude-sonnet-4-6
+
+- [claude-code-telemetry-guard.yaml](../agents/claude-code-telemetry-guard.yaml)
+
 ## Qwen/Qwen3-4B
 
 - [pi-small.yaml](../platforms/docker/vllm/dgx-spark/pi-small.yaml)

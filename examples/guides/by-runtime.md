@@ -22,6 +22,7 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 ## Hosted or operator-supplied endpoints
 
+- [claude-code-telemetry-guard.yaml](../agents/claude-code-telemetry-guard.yaml)
 - [multi-tenancy/deployment.yaml](../platforms/kubernetes/multi-tenancy/deployment.yaml)
 - [mcp.yaml](../features/mcp.yaml)
 - [noca.yaml](../features/noca.yaml)

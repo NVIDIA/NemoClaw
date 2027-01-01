@@ -19,6 +19,7 @@ members = [
     "crates/nemoclaw-build",
     "crates/nemoclaw-ollama-proxy",
     "crates/nemoclaw-onboarding",
+    "crates/nemoclaw-telemetry-guard",
 ]
 resolver = "3"
 
