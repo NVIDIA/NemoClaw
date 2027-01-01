@@ -101,10 +101,16 @@ fn a_managed_gateway_binds_the_engine_socket_of_the_macos_vm_behind_its_unix_soc
             "unix:///Users/me/.colima/default/docker.sock",
             macos,
         ),
+        ("docker", "unix:///Users/me/.colima/run/docker.sock", macos),
         ("docker", "unix:///Users/me/.colima/docker.sock", macos),
         (
             "docker",
             "unix:///Users/me/.config/colima/work/docker.sock",
+            macos,
+        ),
+        (
+            "docker",
+            "unix:///Users/me/.config/colima/run/docker.sock",
             macos,
         ),
         ("docker", "unix:///Users/me/.rd/docker.sock", macos),
@@ -114,6 +120,7 @@ fn a_managed_gateway_binds_the_engine_socket_of_the_macos_vm_behind_its_unix_soc
             macos,
         ),
         ("docker", "unix:///var/run/docker.sock", false),
+        ("docker", "unix:///srv/run/docker.sock", false),
         (
             "docker",
             "unix:///Users/me/.lima/docker/sock/docker.sock",

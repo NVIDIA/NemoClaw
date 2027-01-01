@@ -82,7 +82,7 @@ fn macos_vm_engine(path: &str) -> bool {
     let colima = |dir: Option<&str>| matches!(dir, Some(".colima" | "colima"));
     match (file, parent) {
         (Some("docker.sock"), Some(".rd")) => true,
-        (Some("docker.sock"), Some("run")) => grandparent == Some(".docker"),
+        (Some("docker.sock"), Some("run")) if grandparent == Some(".docker") => true,
         (Some("docker.sock"), parent) => colima(parent) || colima(grandparent),
         (Some(name), Some("podman")) => name.ends_with("-api.sock"),
         _ => false,
