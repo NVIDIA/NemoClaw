@@ -29,6 +29,7 @@ import { startTestProgress } from "../fixtures/progress.ts";
 import { ShellProbe } from "../fixtures/shell-probe.ts";
 
 import {
+  IMAGE_POLICY,
   SOURCE_REVISION,
   createdDirectories,
   artifactDirectories,
@@ -161,7 +162,7 @@ if (process.argv.includes("--output")) {
   it("publishes the exact bytes of an export that matches its source (#11485)", async () => {
     const exported = document();
     Object.assign(exported.spec.sandboxes.sandbox!.network.policy, {
-      explicit: POLICY,
+      explicit: { ...POLICY, ...IMAGE_POLICY },
     });
     const raw = `${serialized(exported)}\n`;
     const publishedExport = {
@@ -176,7 +177,7 @@ if (process.argv.includes("--output")) {
     const test = fixture({
       artifacts: new ArtifactSink(artifactRoot),
       dependencies: independentDependencies,
-      // The export leaves out the V0 image's Landlock, process and filesystem sections (#14580).
+      // The export replaces the V0 image's Landlock, process and filesystem sections (#15574).
       host: successfulHost(raw, {
         ...POLICY,
         landlock: { compatibility: "strict" },
@@ -242,7 +243,7 @@ if (process.argv.includes("--output")) {
     const host = { host: "a.example", port: 443 };
     const exported = document();
     Object.assign(exported.spec.sandboxes.sandbox!.network.policy, {
-      explicit: withEndpoints([{ ...host, tls: "skip" }, host]),
+      explicit: { ...withEndpoints([{ ...host, tls: "skip" }, host]), ...IMAGE_POLICY },
     });
     const source = withEndpoints([
       { ...host, tls: "passthrough" },

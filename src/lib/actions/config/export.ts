@@ -15,7 +15,11 @@ import type {
   VerifiedExportSource,
 } from "../../domain/config/export-evidence";
 import type { V1Alpha1FabricHarnessKind } from "../../config/v1alpha1-export";
-import { buildExportConfig, exportFabricAdapter } from "../../domain/config/export-document";
+import {
+  buildExportConfig,
+  exportFabricAdapter,
+  type V1ImagePolicy,
+} from "../../domain/config/export-document";
 import { exportMessaging } from "../../domain/config/export-messaging-document";
 import { exportOmissions, type ExportOmission } from "../../domain/config/export-omissions";
 import { renderExportReportHeader } from "../../domain/config/export-report";
@@ -73,6 +77,7 @@ export interface ConfigExportDependencies {
     adapter: V1Alpha1FabricHarnessKind,
   ) => Promise<V1ImagePin>;
   readonly latestV1Release?: () => Promise<string | undefined>;
+  readonly readV1ImagePolicy?: (reference: string) => Promise<V1ImagePolicy | undefined>;
   readonly createDocumentUid: () => NemoClawConfigDocumentUid;
   readonly publish: (path: string, contents: string, force: boolean) => YamlExportPublication;
   readonly writeStdout: (contents: string) => Promise<void>;
@@ -115,19 +120,25 @@ export type ConfigExportOutcome =
     }
   | { readonly ok: false; readonly failure: ConfigExportFailure };
 
-type PinnedReleaseImages = Extract<V1ImagePin, { kind: "pinned" }> & { readonly release: string };
+type PinnedReleaseImages = Extract<V1ImagePin, { kind: "pinned" }> & {
+  readonly release: string;
+  readonly policy: V1ImagePolicy | undefined;
+};
 
 /** The image references for the document, and which ones the report no longer lists. */
 function releaseImages(image: PinnedReleaseImages | undefined) {
   return {
     refs: {
-      ...(image === undefined ? {} : { agentImageRef: image.reference }),
+      ...(image === undefined
+        ? {}
+        : { agentImageRef: image.reference, agentImagePolicy: image.policy }),
       ...(image?.ollamaProxyReference === undefined
         ? {}
         : { ollamaProxyImageRef: image.ollamaProxyReference }),
     },
     pins: {
       agentImage: image !== undefined,
+      agentImagePolicy: image?.policy !== undefined,
       ollamaProxyImage: image?.ollamaProxyReference !== undefined,
     },
   };
@@ -148,14 +159,18 @@ async function resolveV1ExportImage(
   agent: VerifiedExportSource["agent"],
   requestedRelease: string | undefined,
   release: string | undefined,
-  lookup: ConfigExportDependencies["lookupV1ImagePin"],
+  dependencies: ConfigExportDependencies,
 ): Promise<
   PinnedReleaseImages | Extract<ConfigExportFailure, { kind: "release-image" }> | undefined
 > {
   if (release === undefined) return undefined;
   const adapter = exportFabricAdapter(agent);
-  const pin = (await lookup?.(release, adapter)) ?? { kind: "asset-unavailable" as const };
-  if (pin.kind === "pinned") return { ...pin, release };
+  const pin = (await dependencies.lookupV1ImagePin?.(release, adapter)) ?? {
+    kind: "asset-unavailable" as const,
+  };
+  if (pin.kind === "pinned") {
+    return { ...pin, release, policy: await dependencies.readV1ImagePolicy?.(pin.reference) };
+  }
   if (requestedRelease === undefined) return undefined;
   return { kind: "release-image", release, adapter, category: pin.kind };
 }
@@ -299,7 +314,7 @@ export async function runConfigExport(
     observation.source.agent,
     request.v1Release,
     release,
-    dependencies.lookupV1ImagePin,
+    dependencies,
   );
   if (image?.kind === "release-image") return { ok: false, failure: image };
   const skillsStep = await exportVerifiedSkills(request, observation.source, dependencies);

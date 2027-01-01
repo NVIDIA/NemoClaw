@@ -22,9 +22,15 @@ const RULE: AuthoredPolicyRule = {
 const ALL_PASS = {
   reportPresent: true,
   ruleCarried: true,
-  imageSectionsOmitted: true,
+  imageSectionsReplaced: true,
   imageSectionsReported: true,
   credentialValuesOmitted: true,
+};
+
+const IMAGE_POLICY = {
+  filesystem_policy: { read_only: ["/usr", "/opt"], read_write: ["/sandbox"] },
+  process: { run_as_user: "10001", run_as_group: "10001" },
+  landlock: { compatibility: "best_effort" },
 };
 
 /** The authored entry as the preset applies it, so the check and the preset can't drift. */
@@ -35,11 +41,11 @@ function presetEntries(): Record<string, unknown> {
 
 function exportedDocument({
   networkPolicies = presetEntries(),
-  explicitExtras = {},
+  imagePolicy = IMAGE_POLICY,
   reported = IMAGE_POLICY_SECTIONS,
 }: {
   networkPolicies?: Record<string, unknown>;
-  explicitExtras?: Record<string, unknown>;
+  imagePolicy?: Record<string, unknown>;
   reported?: readonly string[];
 } = {}): string {
   const header = [
@@ -62,7 +68,7 @@ function exportedDocument({
                   claude_code: { name: "claude_code", endpoints: [], binaries: [] },
                   ...networkPolicies,
                 },
-                ...explicitExtras,
+                ...imagePolicy,
               },
             },
           },
@@ -126,9 +132,15 @@ describe("authored policy export check", () => {
     expect(checkAuthoredPolicyExport(raw, SANDBOX, RULE, []).ruleCarried).toBe(false);
   });
 
-  it.each(IMAGE_POLICY_SECTIONS)("fails when the YAML keeps %s", (section) => {
-    const raw = exportedDocument({ explicitExtras: { [section]: {} } });
-    expect(checkAuthoredPolicyExport(raw, SANDBOX, RULE, []).imageSectionsOmitted).toBe(false);
+  it.each(IMAGE_POLICY_SECTIONS)("fails when the YAML has no %s", (section) => {
+    const raw = exportedDocument({ imagePolicy: { ...IMAGE_POLICY, [section]: undefined } });
+    expect(checkAuthoredPolicyExport(raw, SANDBOX, RULE, []).imageSectionsReplaced).toBe(false);
+  });
+
+  it("fails when the YAML has the V0 image's paths (#15574)", () => {
+    const filesystem_policy = { read_only: ["/usr"], read_write: ["/sandbox"] };
+    const raw = exportedDocument({ imagePolicy: { ...IMAGE_POLICY, filesystem_policy } });
+    expect(checkAuthoredPolicyExport(raw, SANDBOX, RULE, []).imageSectionsReplaced).toBe(false);
   });
 
   it.each(IMAGE_POLICY_SECTIONS)("fails when the report leaves out %s", (section) => {
@@ -153,7 +165,7 @@ describe("authored policy export check", () => {
   it("fails every policy check when the sandbox is missing", () => {
     const checks = checkAuthoredPolicyExport(exportedDocument(), "other-sandbox", RULE, []);
     expect(checks.ruleCarried).toBe(false);
-    expect(checks.imageSectionsOmitted).toBe(false);
+    expect(checks.imageSectionsReplaced).toBe(false);
   });
 });
 

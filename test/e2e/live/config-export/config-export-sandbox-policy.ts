@@ -14,6 +14,7 @@ import { IMAGE_POLICY_SECTIONS } from "../../../../src/lib/domain/config/export-
 import { hasUnverifiableMessaging } from "../../../../src/lib/domain/config/verify-export-source.ts";
 import { load } from "../../../../src/lib/state/registry/persistence.ts";
 import { resultText } from "../../fixtures/clients/command.ts";
+import { hasV1ImagePolicy } from "../../fixtures/config-export-image-evidence.ts";
 import { expect, type E2ETargetFixtures } from "../../fixtures/e2e-test.ts";
 import { CLI_ENTRYPOINT } from "../../fixtures/paths.ts";
 import type { ShellProbeResult } from "../../fixtures/shell-probe.ts";
@@ -33,7 +34,7 @@ export interface AuthoredPolicyRule {
 export interface AuthoredPolicyExportChecks {
   readonly reportPresent: boolean;
   readonly ruleCarried: boolean;
-  readonly imageSectionsOmitted: boolean;
+  readonly imageSectionsReplaced: boolean;
   readonly imageSectionsReported: boolean;
   readonly credentialValuesOmitted: boolean;
 }
@@ -144,8 +145,7 @@ export function checkAuthoredPolicyExport(
   return {
     reportPresent: lines.includes("# nemoclaw-export-report: 1"),
     ruleCarried: explicit !== null && carriesRule(explicit, rule),
-    imageSectionsOmitted:
-      explicit !== null && IMAGE_POLICY_SECTIONS.every((section) => !(section in explicit)),
+    imageSectionsReplaced: explicit !== null && hasV1ImagePolicy(explicit),
     imageSectionsReported: IMAGE_POLICY_SECTIONS.every((section) =>
       lines.some((line) => line.startsWith(`# omitted network.policy.explicit.${section} value=`)),
     ),
@@ -209,7 +209,7 @@ async function probeStatus(
 
 /**
  * Apply one authored REST rule to a live V0 sandbox, prove V0 enforces it, export the sandbox,
- * and check that the YAML carries the rule and leaves out and reports the image policy sections.
+ * and check that the YAML carries the rule, has the v1 image's policy sections, and reports V0's.
  */
 export async function assertAuthoredPolicyExport(
   { artifacts, cleanup, host }: Pick<E2ETargetFixtures, "artifacts" | "cleanup" | "host">,
@@ -306,7 +306,7 @@ export async function assertAuthoredPolicyExport(
   expect(checks, "see config-export-authored-policy-evidence.json").toEqual({
     reportPresent: true,
     ruleCarried: true,
-    imageSectionsOmitted: true,
+    imageSectionsReplaced: true,
     imageSectionsReported: true,
     credentialValuesOmitted: true,
   });

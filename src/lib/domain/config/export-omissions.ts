@@ -167,13 +167,18 @@ function hostMountOmissions(source: VerifiedExportSource): ExportOmission[] {
   ];
 }
 
-/** Which destination images the export took from the release's `version-pins.json`. */
+/** What the export took from the release's `version-pins.json` and from its agent image. */
 export interface ExportImagePins {
   readonly agentImage: boolean;
+  readonly agentImagePolicy: boolean;
   readonly ollamaProxyImage: boolean;
 }
 
-const NO_IMAGE_PINS: ExportImagePins = { agentImage: false, ollamaProxyImage: false };
+const NO_IMAGE_PINS: ExportImagePins = {
+  agentImage: false,
+  agentImagePolicy: false,
+  ollamaProxyImage: false,
+};
 
 function serviceImageOmission(backend: "ollama" | "vllm", pins: ExportImagePins): ExportOmission[] {
   if (backend === "vllm") {
@@ -286,15 +291,25 @@ function providerRuleOmissions(source: VerifiedExportSource): ExportOmission[] {
     );
 }
 
-function imagePolicyOmissions(source: VerifiedExportSource): ExportOmission[] {
+function imagePolicyOmissions(source: VerifiedExportSource, written: boolean): ExportOmission[] {
   const policy = source.policy as Record<string, ExportOmissionValue | undefined>;
-  return IMAGE_POLICY_SECTIONS.filter((section) => policy[section] !== undefined).map((section) =>
-    omitted(
-      `network.policy.explicit.${section}`,
-      "it describes the V0 image, and the v1 image has its own user and paths. v1 applies OpenShell defaults to sections an explicit policy omits.",
-      policy[section],
-    ),
+  const found = IMAGE_POLICY_SECTIONS.filter((section) => policy[section] !== undefined).map(
+    (section) =>
+      omitted(
+        `network.policy.explicit.${section}`,
+        `it describes the V0 image, and the v1 image has its own user and paths.${written ? " The YAML has the v1 image's section instead." : ""}`,
+        policy[section],
+      ),
   );
+  if (written) return found;
+  return [
+    ...found,
+    {
+      field: "network.policy.explicit",
+      kind: "review",
+      message: `The export could not read the v1 image's ${IMAGE_POLICY_SECTIONS.join(", ")} sections, so the YAML doesn't have them, and the sandbox can't start without them. Before apply, copy them from runtime.policy in the image's io.nemoclaw.fabric.catalog label to network.policy.explicit.`,
+    },
+  ];
 }
 
 function binaryReview(
@@ -494,7 +509,7 @@ export function exportOmissions(
     ...openClawSearchReview(source, documentUid),
     ...messaging.notes,
     ...messaging.plugins.map((plugin) => channelPluginReview(plugin, documentUid)),
-    ...imagePolicyOmissions(source),
+    ...imagePolicyOmissions(source, pins.agentImagePolicy),
     ...providerRuleOmissions(source),
     ...binaryReview(source, droppedPolicies),
     ...policyChanges(source, droppedPolicies),

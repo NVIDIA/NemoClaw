@@ -50,6 +50,11 @@ export function isAdvisorProposedEndpoint(endpoint: unknown): boolean {
 /** Explicit-policy sections that describe the source image rather than its network access. */
 export const IMAGE_POLICY_SECTIONS = ["filesystem_policy", "process", "landlock"] as const;
 
+/** The same sections for the selected v1 image, as its catalog label lists them. */
+export type V1ImagePolicy = Readonly<
+  Record<(typeof IMAGE_POLICY_SECTIONS)[number], Readonly<Record<string, unknown>>>
+>;
+
 export const OLLAMA_SERVICE_NAME = "ollama-auth";
 export const VLLM_SERVICE_NAME = "vllm";
 
@@ -507,8 +512,8 @@ export function exportedExplicitPolicy(
         .map(([name, network]) => [name, exportedNetwork(network, unbound.get(name))]),
     );
   }
-  // These sections describe the V0 image (its run_as identity and writable paths). The v1 image
-  // differs, so they have no exact equivalent; the export report lists each one.
+  // These sections describe the V0 image (its run_as identity and writable paths). The export
+  // writes the v1 image's own sections instead, and its report lists each source section.
   for (const section of IMAGE_POLICY_SECTIONS) delete policy[section];
   return policy;
 }
@@ -516,7 +521,7 @@ export function exportedExplicitPolicy(
 function exportSandbox(
   source: VerifiedExportSource,
   providerName: string,
-  agentImageRef: string,
+  image: { readonly ref: string; readonly policy?: V1ImagePolicy },
   documentUid: NemoClawConfigDocumentUid,
   messaging: MessagingExport,
   integrations: V1Alpha1Export["spec"]["integrations"],
@@ -529,10 +534,13 @@ function exportSandbox(
   return {
     network: {
       policy: {
-        explicit: exportedExplicitPolicy(source.policy, droppedPolicies, messaging.unboundPolicies),
+        explicit: {
+          ...exportedExplicitPolicy(source.policy, droppedPolicies, messaging.unboundPolicies),
+          ...image.policy,
+        },
       },
     },
-    image: { ref: agentImageRef },
+    image: { ref: image.ref },
     ...(mounts.length > 0 ? { driverConfig: { docker: { mounts } } } : {}),
     ...(Object.keys(messaging.serviceExposures).length > 0
       ? { serviceExposures: messaging.serviceExposures }
@@ -596,6 +604,7 @@ export function buildExportConfig(
   source: VerifiedExportSource,
   identity: ExportConfigBuildIdentity & {
     readonly agentImageRef?: string;
+    readonly agentImagePolicy?: V1ImagePolicy;
     readonly ollamaProxyImageRef?: string;
   },
   messaging: MessagingExport,
@@ -610,7 +619,7 @@ export function buildExportConfig(
   const sandbox = exportSandbox(
     source,
     providerName,
-    identity.agentImageRef ?? V1_IMAGE_REF_PLACEHOLDER,
+    { ref: identity.agentImageRef ?? V1_IMAGE_REF_PLACEHOLDER, policy: identity.agentImagePolicy },
     identity.documentUid,
     messaging,
     integrations,

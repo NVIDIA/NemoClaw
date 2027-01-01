@@ -86,6 +86,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
       { observeStableExportSource },
       { createLiveExportSnapshotReader },
       { lookupV1ImagePin, latestV1Release },
+      { readV1ImagePolicy },
       { publishExportFile },
     ] = await Promise.all([
       import("../../lib/actions/config/export"),
@@ -94,6 +95,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
       import("../../lib/actions/config/observe-export-source"),
       import("../../lib/adapters/config/live-export-source"),
       import("../../lib/adapters/config/v1-release-pins"),
+      import("../../lib/adapters/config/v1-image-policy"),
       import("../../lib/adapters/fs/config-export-file"),
     ]);
     return {
@@ -104,6 +106,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
       createLiveExportSnapshotReader,
       lookupV1ImagePin,
       latestV1Release,
+      readV1ImagePolicy,
       publishExportFile,
     };
   }
@@ -141,6 +144,7 @@ export default class ConfigExportCommand extends NemoClawCommand {
         observe: (sandboxName) => runtime.observeStableExportSource(sandboxName, snapshotReader),
         lookupV1ImagePin: runtime.lookupV1ImagePin,
         latestV1Release: runtime.latestV1Release,
+        readV1ImagePolicy: runtime.readV1ImagePolicy,
         createDocumentUid: () => parseNemoClawConfigDocumentUid(randomUUID()),
         publish: runtime.publishExportFile,
         exportSkills: runtime.exportSandboxSkills,

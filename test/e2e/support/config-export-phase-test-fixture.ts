@@ -29,6 +29,12 @@ import { listTargets } from "../registry/registry.ts";
 import type { TargetDefinition } from "../registry/types.ts";
 
 export const SOURCE_REVISION = "b".repeat(40);
+/** The sections that the export takes from the v1 image. */
+export const IMAGE_POLICY = {
+  filesystem_policy: { include_workdir: false, read_only: ["/opt"], read_write: ["/sandbox"] },
+  process: { run_as_user: "10001", run_as_group: "10001" },
+  landlock: { compatibility: "best_effort" },
+};
 function imagePin(harness: string): string {
   return V1_RELEASE_PINS.agentImages.find(({ adapters }) => adapters.includes(harness))!.reference;
 }
@@ -46,6 +52,9 @@ export function document(
         sandbox: {
           ...sandbox,
           image: { ...sandbox.image, ref: imagePin(sandbox.harness.kind) },
+          network: {
+            policy: { explicit: { ...sandbox.network.policy.explicit, ...IMAGE_POLICY } },
+          },
         },
       },
     },
