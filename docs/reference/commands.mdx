@@ -390,9 +390,11 @@ The command stops without writing output when an endpoint uses an OpenShell fiel
 It also stops when an operator approved an OpenShell policy-advisor grant, and names each grant's entry, host, and port.
 OpenShell lets an approved grant reach only public addresses, while an authored rule for the same host can also reach private ones, and v1 can't keep that limit.
 Writing the grant as an authored rule would allow more than the source, and leaving it out would drop access that the source has.
-It also leaves out `filesystem_policy`, `process`, and `landlock`, because they describe the source image's user and paths.
-v1 applies OpenShell defaults to sections that an explicit policy omits.
-The export report lists each omitted entry and section, and flags the network-rule binaries as source-image paths to review.
+It takes `filesystem_policy`, `process`, and `landlock` from the selected v1 image instead of the source, because these sections describe an image's own user and paths.
+The export reads them without credentials from the image's `io.nemoclaw.fabric.catalog` label on `ghcr.io`.
+If it can't read them, the YAML doesn't have these sections, and the report has a `review network.policy.explicit` line.
+Add the sections before you run v1 `apply`, because the sandbox can't start without them.
+The export report lists each omitted entry and the source's value for each of these sections, and flags the network-rule binaries as source-image paths to review.
 Exports for attached Ollama with a managed proxy and for the fixed managed vLLM profile include a named service.
 The attached Ollama export becomes an `ollamaProxy` service: v1 runs its own proxy container from the `ollama-proxy` image in front of the existing Ollama daemon, and doesn't reuse the Classic proxy.
 When the release lookup finds no `ollama-proxy` pin, and for vLLM, the service's `image` is the placeholder `REPLACE-ME@sha256:` followed by 64 zeros.

@@ -40,6 +40,7 @@ describe("export omissions (#14580)", () => {
       "image.ref",
       "network.policy.explicit.filesystem_policy",
       "network.policy.explicit.process",
+      "network.policy.explicit",
       "network_policies[].binaries",
     ]);
   });

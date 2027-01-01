@@ -34,6 +34,7 @@ import type { ArtifactSink } from "../../fixtures/artifacts.ts";
 import { buildAvailabilityProbeEnv } from "../../fixtures/availability-env.ts";
 import {
   expectedExportImageRef,
+  hasV1ImagePolicy,
   type ReleasePinSource,
 } from "../../fixtures/config-export-image-evidence.ts";
 import type { CleanupRegistry } from "../../fixtures/cleanup.ts";
@@ -1031,7 +1032,10 @@ function semanticsFromDocument(document: ConfigExportDocument): ConfigExportSema
       provider && "credential" in provider ? (provider.credential?.env ?? null) : null,
     routeName: route?.name ?? null,
     routeProviderReference: route?.providerRef ?? null,
-    policySha256: sandbox ? sha256(canonicalJson(sandbox.network.policy.explicit)) : null,
+    // The image sections come from the v1 image, so only the rest can match the source.
+    policySha256: sandbox
+      ? sha256(canonicalJson(exportedExplicitPolicy(sandbox.network.policy.explicit)))
+      : null,
     enabledFeatures: observedFeatures(document, sandbox),
   };
 }
@@ -1552,6 +1556,13 @@ export class ConfigExportValidationPhaseFixture {
           passed: isDeepStrictEqual(publishedIntegrations, expectedIntegrations),
           expected: expectedIntegrations,
           actual: publishedIntegrations,
+        });
+        const sandbox = Object.values(document.spec.sandboxes)[0];
+        verifications.push({
+          id: "v1ImagePolicy",
+          passed: hasV1ImagePolicy(sandbox?.network.policy.explicit ?? {}),
+          expected: true,
+          actual: sandbox?.network.policy.explicit ?? null,
         });
         verifications.push(...hostMountVerifications(raw, decoded, instance.hostMount));
         const registryAfterExport = this.dependencies.loadRegistry().sandboxes;

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   observeStableExportSource: vi.fn(),
   buildExportConfig: vi.fn(),
   lookupV1ImagePin: vi.fn(),
+  readV1ImagePolicy: vi.fn(),
   renderCanonicalNemoClawConfig: vi.fn(),
   publishExportFile: vi.fn(),
   exportOmissions: vi.fn(),
@@ -32,6 +33,9 @@ vi.mock("../../lib/domain/config/export-document", async (importOriginal) => ({
 vi.mock("../../lib/adapters/config/v1-release-pins", () => ({
   lookupV1ImagePin: mocks.lookupV1ImagePin,
   latestV1Release: async () => undefined,
+}));
+vi.mock("../../lib/adapters/config/v1-image-policy", () => ({
+  readV1ImagePolicy: mocks.readV1ImagePolicy,
 }));
 vi.mock("../../lib/config/v1alpha1-export", () => ({
   isV1Alpha1ExportName: (value: unknown) =>
@@ -73,6 +77,7 @@ const caStates = [
 describe("config export command", () => {
   beforeEach(() => {
     mocks.lookupV1ImagePin.mockReset().mockResolvedValue({ kind: "asset-unavailable" });
+    mocks.readV1ImagePolicy.mockReset();
     mocks.createLiveExportSnapshotReader.mockReset().mockReturnValue(mocks.snapshotReader);
     mocks.observeStableExportSource.mockReset().mockResolvedValue({
       ok: true,
@@ -153,6 +158,24 @@ describe("config export command", () => {
     expect(mocks.lookupV1ImagePin).toHaveBeenCalledWith("v0.1.2", "nvidia.fabric.hermes");
     expect(mocks.buildExportConfig).not.toHaveBeenCalled();
     expect(mocks.publishExportFile).not.toHaveBeenCalled();
+  });
+
+  it("reads the policy of the image that it writes to the YAML (#15574)", async () => {
+    const reference = `ghcr.io/nvidia/nemoclaw/v1/hermes@sha256:${"c".repeat(64)}`;
+    const policy = { filesystem_policy: {}, process: {}, landlock: {} };
+    mocks.lookupV1ImagePin.mockResolvedValue({ kind: "pinned", reference });
+    mocks.readV1ImagePolicy.mockResolvedValue(policy);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    await ConfigExportCommand.run(
+      ["alpha", "--output", "/tmp/alpha.yaml", "--version", "v0.1.2"],
+      process.cwd(),
+    );
+    expect(mocks.readV1ImagePolicy).toHaveBeenCalledExactlyOnceWith(reference);
+    expect(mocks.buildExportConfig).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ agentImageRef: reference, agentImagePolicy: policy }),
+      expect.anything(),
+    );
   });
 
   it("prints one warning per omitted field on stderr and keeps YAML on stdout (#14580)", async () => {

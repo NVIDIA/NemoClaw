@@ -20,6 +20,7 @@ export async function exportSnapshots(
     v1Release?: string;
     lookupV1ImagePin: NonNullable<ConfigExportDependencies["lookupV1ImagePin"]>;
     latestV1Release?: ConfigExportDependencies["latestV1Release"];
+    readV1ImagePolicy?: ConfigExportDependencies["readV1ImagePolicy"];
   },
   skillsOptions?: {
     readonly skillsDir?: string;
@@ -50,6 +51,7 @@ export async function exportSnapshots(
       exportSkills,
       lookupV1ImagePin: releaseLookup?.lookupV1ImagePin,
       latestV1Release: releaseLookup?.latestV1Release,
+      readV1ImagePolicy: releaseLookup?.readV1ImagePolicy,
     },
   );
   return { outcome, read, writeStdout, publish, exportSkills };

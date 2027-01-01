@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { IMAGE_POLICY_SECTIONS } from "../../../src/lib/domain/config/export-document.ts";
+
 const RELEASES = "https://github.com/NVIDIA/NemoClaw/releases";
 const LATEST_RELEASE_LOCATION =
   /^https:\/\/github\.com\/NVIDIA\/NemoClaw\/releases\/tag\/(v\d+\.\d+\.\d+)$/u;
@@ -20,6 +22,19 @@ export interface ReleasePins {
 export interface ReleasePinSource {
   latestStableRelease(): Promise<string>;
   releasePins(release: string): Promise<ReleasePins>;
+}
+
+/**
+ * Check that an exported policy has the v1 image's sections. Every v1 agent image runs its agent
+ * from `/opt/fabric`, so a sandbox whose policy can't read `/opt` doesn't start (#15574).
+ */
+export function hasV1ImagePolicy(explicit: Readonly<Record<string, unknown>>): boolean {
+  const filesystem = explicit.filesystem_policy as { read_only?: unknown } | undefined;
+  return (
+    IMAGE_POLICY_SECTIONS.every((section) => explicit[section] !== undefined) &&
+    Array.isArray(filesystem?.read_only) &&
+    filesystem.read_only.includes("/opt")
+  );
 }
 
 async function withRetries<T>(what: string, attempt: () => Promise<T>): Promise<T> {

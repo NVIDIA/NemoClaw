@@ -3,10 +3,10 @@
 
 import { readFileSync } from "node:fs";
 import YAML from "yaml";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import { asExportedConfig } from "../../../../test/support/config-export-document";
-import { policy, snapshot } from "./export-source-test-fixture";
+import { dcodeSnapshot, hermesSnapshot, policy, snapshot } from "./export-source-test-fixture";
 
 function restrictedPolicyDocument(): string {
   const sourcePolicy = YAML.parse(policy);
@@ -83,6 +83,56 @@ describe("image-specific policy sections (#14580)", () => {
     expect(raw).toContain(
       `\n# review network_policies[].binaries value=${JSON.stringify(["/usr/bin/curl"])}: `,
     );
+  });
+});
+
+describe("v1 image policy sections (#15574)", () => {
+  const reference = `ghcr.io/nvidia/nemoclaw/v1/agent@sha256:${"a".repeat(64)}`;
+  const imagePolicy = {
+    filesystem_policy: { include_workdir: false, read_only: ["/opt"], read_write: ["/sandbox"] },
+    process: { run_as_user: "10001", run_as_group: "10001" },
+    landlock: { compatibility: "best_effort" },
+  };
+  const exportWith = async (source: ReturnType<typeof snapshot>, found?: typeof imagePolicy) => {
+    const readV1ImagePolicy = vi.fn(async () => found);
+    const result = await exportSnapshots([source], undefined, undefined, {
+      lookupV1ImagePin: async () => ({ kind: "pinned", reference }),
+      latestV1Release: async () => "v0.1.2",
+      readV1ImagePolicy,
+    });
+    expect(result.outcome.ok).toBe(true);
+    expect(readV1ImagePolicy).toHaveBeenCalledExactlyOnceWith(reference);
+    const raw = result.writeStdout.mock.calls[0]![0];
+    const { explicit } = asExportedConfig(YAML.parse(raw)).spec.sandboxes.alpha!.network.policy;
+    return { raw, explicit };
+  };
+
+  it.each([
+    { agent: "OpenClaw", source: snapshot },
+    { agent: "Hermes", source: hermesSnapshot },
+    { agent: "Deep Agents", source: dcodeSnapshot },
+  ])(
+    "writes the selected image's sections for $agent and reports the V0 values",
+    async ({ source }) => {
+      const observed = source();
+      const { raw, explicit } = await exportWith(observed, imagePolicy);
+      expect(explicit).toMatchObject(imagePolicy);
+      const { filesystem_policy } = YAML.parse(observed.policy.document);
+      expect(raw).toContain(
+        `\n# omitted network.policy.explicit.filesystem_policy value=${JSON.stringify(filesystem_policy)}: `,
+      );
+      expect(raw).toContain("The YAML has the v1 image's section instead.");
+      expect(raw).not.toContain("# review network.policy.explicit:");
+    },
+  );
+
+  it("says that the sandbox can't start when the image's sections can't be read", async () => {
+    const { raw, explicit } = await exportWith(snapshot());
+    expect(Object.keys(explicit)).not.toEqual(
+      expect.arrayContaining([expect.stringMatching(/^(filesystem_policy|process|landlock)$/u)]),
+    );
+    expect(raw).toMatch(/^# review network\.policy\.explicit: .*the sandbox can't start/mu);
+    expect(raw).not.toContain("The YAML has the v1 image's section instead.");
   });
 });
 

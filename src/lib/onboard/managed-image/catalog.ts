@@ -40,6 +40,7 @@ const MANIFEST_MEDIA_TYPES = new Set([
   "application/vnd.docker.distribution.manifest.v2+json",
 ]);
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/u;
+const PINNED_GHCR_REFERENCE = /^ghcr\.io\/([a-z0-9._/-]+)@(sha256:[0-9a-f]{64})$/u;
 const RELEASE_PATTERN = /^v[0-9]+(?:\.[0-9]+){1,3}(?:[-.][0-9A-Za-z][0-9A-Za-z.-]*)?$/u;
 const REVISION_PATTERN = /^[0-9a-f]{40}$/u;
 const COHORT_PATTERN = /^ghrun-[1-9][0-9]{0,19}-[1-9][0-9]{0,9}$/u;
@@ -440,6 +441,25 @@ async function getImageConfig(
   );
 }
 
+/** Follow a tag or digest to the image config of one platform. */
+async function getPlatformImage(
+  fetchImpl: Fetch,
+  repository: string,
+  reference: string,
+  platform: ManagedImagePlatform,
+): Promise<{ readonly digest: `sha256:${string}`; readonly config: OciImageConfig }> {
+  const root = await getManifest(fetchImpl, repository, reference);
+  const platformDigest = selectImageManifest(root.document, platform);
+  const imageManifest =
+    platformDigest === null
+      ? root.document
+      : (await getManifest(fetchImpl, repository, platformDigest, root.token)).document;
+  return {
+    digest: platformDigest ?? root.digest,
+    config: await getImageConfig(fetchImpl, repository, configDigest(imageManifest), root.token),
+  };
+}
+
 function validateImageLabels(
   agent: ShippedManagedImageAgent,
   imageConfig: OciImageConfig,
@@ -522,18 +542,11 @@ async function resolveManagedImageContractAtReferenceFromGhcr(options: {
   const release = normalizeManagedImageRelease(options.release);
   const fetchImpl = options.fetchImpl;
   const repository = registryRepository(agent);
-  const root = await getManifest(fetchImpl, repository, reference);
-  const platformDigest = selectImageManifest(root.document, options.platform);
-  const workloadDigest = platformDigest ?? root.digest;
-  const imageManifest =
-    platformDigest === null
-      ? root.document
-      : (await getManifest(fetchImpl, repository, platformDigest, root.token)).document;
-  const imageConfig = await getImageConfig(
+  const { digest: workloadDigest, config: imageConfig } = await getPlatformImage(
     fetchImpl,
     repository,
-    configDigest(imageManifest),
-    root.token,
+    reference,
+    options.platform,
   );
   const identity = validateImageLabels(
     agent,
@@ -565,6 +578,23 @@ async function resolveManagedImageContractAtReferenceFromGhcr(options: {
     startupProfileContractVersion: MANAGED_IMAGE_STARTUP_PROFILE_CONTRACT_VERSION,
     capabilityContractVersion: MANAGED_IMAGE_CAPABILITY_CONTRACT_VERSION,
   };
+}
+
+/** Read the labels of a public GHCR image that is pinned by digest. */
+export async function readPinnedImageLabels(options: {
+  readonly reference: string;
+  readonly platform?: ManagedImagePlatform;
+  readonly fetchImpl?: Fetch;
+}): Promise<Readonly<Record<string, unknown>>> {
+  const [, repository, digest] = PINNED_GHCR_REFERENCE.exec(options.reference) ?? [];
+  if (repository === undefined || digest === undefined) {
+    return invalid(`'${options.reference}' is not a GHCR image pinned by digest`);
+  }
+  const platform = resolveCatalogPlatform(options);
+  return withRegistryFetch(options.fetchImpl, undefined, async (fetchImpl) => {
+    const { config } = await getPlatformImage(fetchImpl, repository, digest, platform);
+    return requireObject(config.config?.Labels, "image labels");
+  });
 }
 
 /**
