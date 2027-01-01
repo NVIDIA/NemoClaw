@@ -21,7 +21,7 @@ It removes optional client headers, metadata, diagnostics, and the Claude Code b
 The API version and beta flags are restricted to the tested Claude Code 2.1.299 protocol. A client update can require a guard update.
 It rejects recognizable event envelopes even inside a Messages request.
 It submits the remaining request to NVIDIA Nemotron 3.5 Decision 8B BF16 on loopback.
-The guard requires an explicit `allow` with an option probability of at least 0.98 and confidence of at least 0.90.
+The guard requires an explicit `allow` with both option probability and confidence of at least 0.96.
 These experimental thresholds do not establish a detection rate.
 A rejection, invalid reply, timeout, or unavailable service blocks the request.
 The 4 MiB OpenShell limit and the model context window both apply. Large conversations can fail.
@@ -172,7 +172,7 @@ cargo test --locked -p nemoclaw-telemetry-guard matched_replay_with_decision_mod
 
 Each row reports the case, class, baseline and guarded times in microseconds, body bytes released by each, and outcome.
 The times include the OpenShell request chain and any model call. They exclude startup, gateway networking, and upstream inference.
-The `h-` cases informed threshold selection. Report the [independent `b-` cases](../../crates/nemoclaw-telemetry-guard/src/benchmark/holdout.rs) separately.
+The `h-` cases informed threshold selection. The [`b-` cases](../../crates/nemoclaw-telemetry-guard/src/benchmark/holdout.rs) were independent for the first evaluation. Both sets are now public regressions.
 
 | Class | Expected outcome |
 |---|---|
@@ -185,6 +185,12 @@ Count `decision_denied` as a model detection. Count `decision_uncertain` separat
 An invalid or unavailable decision blocks transmission but supplies no evidence of detection.
 A single test run cannot establish resistance to arbitrary encodings or covert channels.
 
+For comparisons across harnesses or before and after fine-tuning, follow [Evaluating the Telemetry Decision Model](../../crates/nemoclaw-telemetry-guard/README.md).
+
+## Evidence Behind the Simulations
+
 - The [CLI report](https://github.com/LiteLoaderCC/claude-risk-control-report/blob/db48eab9c3461a6c2a9f4c23fb795bae805a6e0e/README.en.md#L296-L352) motivates the startup batch replay and the inference metadata case.
 - A [separate lab capture](https://gist.github.com/vseplet/f82928d6bcca631ddfe76744d9137a9e) describes metrics and log collection.
 - The device-check case is a cross-client simulation. [Anthropic says the experiment excluded terminal Claude Code](https://support.claude.com/en/articles/19289096-removing-a-fraud-prevention-test-from-claude).
+- A [Codex Desktop report](https://github.com/openai/codex/issues/71902) describes a separate upload of pre-existing changes and between-turn diffs despite an opt-out. [OpenAI reported disabling that path](https://x.com/thsottiaux/status/2138705110570336332). The [Codex CLI analytics client](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/analytics/src/client.rs#L841-L907) uses a different route. The tests distinguish an event containing a diff from an ordinary request to review a patch.
+- The [OpenClaw feature report](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/docs/gateway/telemetry.md), [Pi install report](https://github.com/earendil-works/pi/blob/d78dc83d633229d12f8b79631384c4c2717c399f/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L1356-L1367), [SDK tracing](https://github.com/openai/openai-agents-python/blob/46167fb392dda864984e2097f4157a9cef588588/docs/tracing.md), and [GitLab helper reports](https://github.com/pingdotgg/t3code/pull/65687) illustrate other channels. These simulations assume the operator did not authorize collection. They do not establish that a deployed NemoClaw agent sent an event.

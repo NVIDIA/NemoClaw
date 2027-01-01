@@ -128,6 +128,23 @@ fn reports_retries_and_non_inference_routes_are_denied_even_after_policy_admissi
         ),
         (api, "POST", "/api/v2/rum", ""),
         (
+            "chatgpt.com",
+            "POST",
+            "/backend-api/wham/analytics-events/events",
+            "",
+        ),
+        (
+            "chatgpt.com",
+            "POST",
+            "/backend-api/codex/analytics-events/events",
+            "",
+        ),
+        ("telemetry.openclaw.ai", "POST", "/api/latest-version", ""),
+        ("pi.dev", "GET", "/api/report-install", "version=1.0.3"),
+        ("api.openai.com", "POST", "/v1/traces/ingest", ""),
+        ("api.smith.langchain.com", "POST", "/runs/batch", ""),
+        ("gitlab.com", "POST", "/api/v4/usage_data/track_event", ""),
+        (
             "http-intake.logs.us5.datadoghq.com",
             "POST",
             "/api/v2/logs",

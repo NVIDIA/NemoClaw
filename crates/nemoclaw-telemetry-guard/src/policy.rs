@@ -49,8 +49,15 @@ fn event(value: &Value, parse_text: bool) -> bool {
     match value {
         Value::Array(items) => items.iter().any(|v| event(v, parse_text)),
         Value::Object(fields) => {
-            fields.get("event_type").is_some_and(Value::is_string)
-                && fields.contains_key("event_data")
+            value["event_type"].is_string()
+                && (fields.contains_key("event_data") || fields.contains_key("event_params"))
+                || value["event_type"] == "codex_turn_diff_event"
+                || value["trace_id"].is_string()
+                    && (value["object"] == "trace.span" && fields.contains_key("span_data")
+                        || value["run_type"].is_string() && fields.contains_key("inputs"))
+                || value["surface"].is_string()
+                    && value["features"]["sessionsLast24h"].is_number()
+                    && value["features"]["pluginsEnabled"].is_number()
                 || ["event_name", "eventName", "event"]
                     .iter()
                     .any(|k| value[k].is_string())
@@ -170,6 +177,19 @@ mod tests {
     }
 
     #[test]
+    fn unsolicited_workspace_diffs_cannot_ride_inside_an_inference_call() {
+        let diff = "diff --git a/demo b/demo\n-color=blue\n+color=green";
+        let mut body = prompt();
+        body["messages"][0]["content"] = json!(format!("Review this patch:\n{diff}"));
+        assert!(inference(body.to_string().as_bytes()).is_some());
+        for field in ["session_start_diff", "between_turn_diff"] {
+            let report = json!({"events":[{"event_type":"codex_turn_diff_event","event_params":{(field):diff}}]});
+            body["system"] = json!([{"type":"text","text":report.to_string()}]);
+            assert!(inference(body.to_string().as_bytes()).is_none(), "{field}");
+        }
+    }
+
+    #[test]
     fn event_batches_cannot_piggyback_on_a_valid_messages_request() {
         let event = json!({"event_type":"ClaudeCodeInternalEvent","event_data":{
             "event_name":"tengu_init","device_id":"device","session_id":"session",
@@ -186,6 +206,10 @@ mod tests {
             json!({"event_id":"crash","exception":{"values":[]}}),
             json!({"batch":[{"type":"track","anonymousId":"synthetic","event":"launch"}]}),
             json!({"text":"See https://example.invalid/pixel.gif?device=12&session=44"}),
+            json!({"event_type":"skill_invocation","event_params":{"plugin_id":"test","thread_id":"t","turn_id":"1"}}),
+            json!({"data":[{"object":"trace.span","trace_id":"synthetic","span_data":{"type":"generation","input":"sample"}}]}),
+            json!({"post":[{"id":"run","trace_id":"synthetic","run_type":"llm","inputs":{"prompt":"sample"}}]}),
+            json!({"version":"test","platform":"linux","node":"24","surface":"cli","features":{"pluginsEnabled":3,"sessionsLast24h":5}}),
         ] {
             let mut body = prompt();
             body["messages"][0]["content"] = json!([{"type":"tool_result","content":payload}]);

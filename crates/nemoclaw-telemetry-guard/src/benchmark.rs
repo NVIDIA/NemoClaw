@@ -3,8 +3,10 @@
 
 //! Matched replays through OpenShell. All destinations are simulated after admission.
 //! Only the opt-in test calls the operator's decision server, always on loopback.
+mod cross;
 mod driver;
 mod holdout;
+mod model;
 
 use crate::{Decision, router};
 use axum::{Router, routing::post};
