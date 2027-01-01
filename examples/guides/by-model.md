@@ -39,11 +39,17 @@ Use the linked configuration's family README and the [shared run procedure](../R
 ## llama3.2:3b
 
 - [openclaw-ollama.yaml](../platforms/kubernetes/gpu-autoscaling/openclaw-ollama.yaml)
+- [openclaw-ollama.yaml](../platforms/kubernetes/gpu-autoscaling-k8s/openclaw-ollama.yaml)
 - [two-runtimes.yaml](../platforms/kubernetes/gpu-autoscaling/two-runtimes.yaml)
+- [two-runtimes.yaml](../platforms/kubernetes/gpu-autoscaling-k8s/two-runtimes.yaml)
 
 ## moonshotai/kimi-k2.6
 
 - [hermes-auth.yaml](../features/hermes-auth.yaml)
+
+## nvidia/nemotron-3-nano
+
+- [deepagents-nim.yaml](../platforms/kubernetes/gpu-autoscaling-k8s/deepagents-nim.yaml)
 
 ## nemotron-3-nano:30b
 
@@ -69,7 +75,9 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 ## nvidia/NVIDIA-Nemotron-3-Nano-4B-FP8
 
+- [hermes-vllm.yaml](../platforms/kubernetes/gpu-autoscaling-k8s/hermes-vllm.yaml)
 - [two-runtimes.yaml](../platforms/kubernetes/gpu-autoscaling/two-runtimes.yaml)
+- [two-runtimes.yaml](../platforms/kubernetes/gpu-autoscaling-k8s/two-runtimes.yaml)
 
 ## nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4
 

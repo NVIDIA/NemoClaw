@@ -11,13 +11,41 @@ fn collect(directory: &Path, yaml: &mut BTreeSet<PathBuf>) {
     for entry in fs::read_dir(directory).unwrap() {
         let entry = entry.unwrap();
         let path = entry.path();
+        let name = entry.file_name();
+        // Local recipe state, such as .local, is not a repository example.
+        if name.to_string_lossy().starts_with('.') {
+            continue;
+        }
         let kind = entry.file_type().unwrap();
         if kind.is_dir() {
             collect(&path, yaml);
-        } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "yaml") {
+        } else if kind.is_file()
+            && path.extension().is_some_and(|ext| ext == "yaml")
+            && !recipe_sidecar(&path)
+        {
             yaml.insert(path.canonicalize().unwrap());
         }
     }
+}
+
+/// A recipe directory can also contain a Helm chart and monitoring YAML.
+/// Those files are not canonical NemoClaw examples. Pairing files that
+/// declare `apiVersion: nemoclaw.nvidia.com/` stay in the set.
+fn recipe_sidecar(path: &Path) -> bool {
+    let text = path.to_string_lossy().replace('\\', "/");
+    if text.ends_with("/Chart.yaml")
+        || text.contains("/templates/")
+        || text.contains("/monitoring/")
+    {
+        return true;
+    }
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    (name == "values.yaml" || name.starts_with("values-"))
+        && path
+            .parent()
+            .is_some_and(|parent| parent.join("Chart.yaml").is_file())
 }
 
 #[test]

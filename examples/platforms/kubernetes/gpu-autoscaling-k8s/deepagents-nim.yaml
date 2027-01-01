@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../../../schemas/nemoclaw-v1alpha1.schema.json
+# Deep Agents + NIM. NemoClaw does not place NIM
+# ([#12649](https://github.com/NVIDIA/NemoClaw/issues/12649)); this chart does.
+# Install the GPU Helm chart with INFERENCE_RUNTIME=nim first. Replace
+# metadata.uid, the cluster context, and every image digest before apply. Set
+# NEMOCLAW_AGENT_IMAGE_METADATA from `cargo images export-metadata`. Set
+# GPU_NIM_API_KEY from Secret nemoclaw-gpu-nim-metrics-proxy-inference-api.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: gpu-autoscaling-deepagents-nim
+  uid: ba1a1fdf-b00f-4de1-abd4-09e61494e16e
+spec:
+  gateway:
+    management: managed
+    target:
+      kubernetes:
+        kubeconfig: {env: NEMOCLAW_CLUSTER_KUBECONFIG}
+        context: replace-with-explicit-context
+        namespace: nemoclaw-v1-gpu-autoscaling-dagent
+        # NemoClaw apply only. Operator openshell invoke needs oidc.
+        authentication:
+          profile: development
+  inferenceProviders:
+    gpu-nim:
+      provider: openai
+      api: openai-completions
+      # render-sandboxes.sh replaces this. ENABLE_ENVOY_LB=0 keeps metrics-proxy
+      # ClusterIP /v1. ENABLE_ENVOY_LB=1 uses Envoy LeastRequest Service DNS /v1
+      # so OpenShell isolated grants match a hostname.
+      endpoint: http://nemoclaw-gpu-nim-metrics-proxy.nemoclaw-gpu.svc.cluster.local:8081/v1
+      credential: {env: GPU_NIM_API_KEY}
+  inferences:
+    chat:
+      routes:
+        - name: primary
+          providerRef: gpu-nim
+          overrides:
+            model: nvidia/nemotron-3-nano
+            maxTokens: 1024
+  sandboxes:
+    user-0000:
+      harness:
+        kind: nvidia.fabric.langchain.deepagents
+        runtime:
+          timeout_seconds: 300
+      image:
+        metadata: {env: NEMOCLAW_AGENT_IMAGE_METADATA}
+        ref: registry.example.com/nemoclaw/deepagents@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      network:
+        tier: isolated
+      agent:
+        name: assistant
+        inferenceRef: chat
+    user-0001:
+      harness:
+        kind: nvidia.fabric.langchain.deepagents
+        runtime:
+          timeout_seconds: 300
+      image:
+        metadata: {env: NEMOCLAW_AGENT_IMAGE_METADATA}
+        ref: registry.example.com/nemoclaw/deepagents@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      network:
+        tier: isolated
+      agent:
+        name: assistant
+        inferenceRef: chat

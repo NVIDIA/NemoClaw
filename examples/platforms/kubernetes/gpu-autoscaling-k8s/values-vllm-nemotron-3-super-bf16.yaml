@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Overlay for Hermes + vLLM serving Nemotron 3 Super 120B BF16. NVIDIA's
+# Hugging Face card: on B200, the BF16 checkpoint fits on two GPUs. Set
+# tensorParallelSize 2 and do not pass --enable-expert-parallel. Pass this
+# file as HPA_VALUES (Helm still loads chart values.yaml first).
+#
+#   NAMESPACE=nemoclaw-gpu INFERENCE_RUNTIME=vllm RELEASE=nemoclaw-gpu-vllm \
+#     INFERENCE_MODEL=nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16 \
+#     HPA_VALUES=values-vllm-nemotron-3-super-bf16.yaml \
+#     GPU_PER_POD=2 VLLM_TENSOR_PARALLEL_SIZE=2 \
+#     MAX_REPLICAS=4 ROLLOUT_TIMEOUT=14400 ENABLE_ENVOY_LB=1 \
+#     ./scripts/install-hpa.sh
+#
+# Four replicas at two GPUs each fill one 8-GPU B200 node. NVFP4 Super
+# fits on one B200; this overlay is the BF16 checkpoint, which does not.
+inference:
+  runtime: vllm
+  model: nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16
+
+gpuScaling:
+  perPodGpu: 2
+  perPodCpuRequest: "16"
+  perPodCpuLimit: "32"
+  perPodMemory: "256Gi"
+  perPodMemoryLimit: "512Gi"
+
+vllm:
+  tensorParallelSize: 2
+  shmSize: 64Gi
+  # Hugging Face default is 262144. Start at 131072 so two B200s have KV
+  # headroom after the BF16 weights.
+  maxModelLen: 131072
+  gpuMemoryUtilization: 0.9
+  extraArgs:
+    - --async-scheduling
+    - --dtype
+    - auto
+    - --kv-cache-dtype
+    - fp8
+    - --swap-space
+    - "0"
+    - --trust-remote-code
+    - --max-cudagraph-capture-size
+    - "128"
+    - --enable-chunked-prefill
+    - --mamba-ssm-cache-dtype
+    - float32
+    - --reasoning-parser
+    - nemotron_v3
+    - --enable-auto-tool-choice
+    - --tool-call-parser
+    - qwen3_coder
+  persistence:
+    enabled: true
+    size: 300Gi
+    storageClass: ""
+    accessMode: ReadWriteMany
+    hostPath: /var/lib/nemoclaw-gpu/vllm
+
+probes:
+  readinessChecksInference: true
+  startupProbeSeconds: 14400

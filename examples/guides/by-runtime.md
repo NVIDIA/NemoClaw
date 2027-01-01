@@ -10,14 +10,17 @@ Use the linked configuration's family README and the [shared run procedure](../R
 ## Existing Ollama service
 
 - [openclaw-ollama.yaml](../platforms/kubernetes/gpu-autoscaling/openclaw-ollama.yaml)
+- [openclaw-ollama.yaml](../platforms/kubernetes/gpu-autoscaling-k8s/openclaw-ollama.yaml)
 - [in-cluster-ollama.yaml](../platforms/kubernetes/ollama/in-cluster-ollama.yaml)
 
 ## Existing services with multiple runtimes
 
 - [two-runtimes.yaml](../platforms/kubernetes/gpu-autoscaling/two-runtimes.yaml)
+- [two-runtimes.yaml](../platforms/kubernetes/gpu-autoscaling-k8s/two-runtimes.yaml)
 
 ## Existing vLLM service
 
+- [hermes-vllm.yaml](../platforms/kubernetes/gpu-autoscaling-k8s/hermes-vllm.yaml)
 - [in-cluster-vllm.yaml](../platforms/kubernetes/vllm/in-cluster-vllm.yaml)
 
 ## Hosted or operator-supplied endpoints
@@ -30,6 +33,7 @@ Use the linked configuration's family README and the [shared run procedure](../R
 - [multiple-providers.yaml](../features/multiple-providers.yaml)
 - [openclaw.yaml](../onboarding/openclaw.yaml)
 - [hosted-nvidia.yaml](../platforms/kubernetes/hosted-inference/hosted-nvidia.yaml)
+- [deepagents-nim.yaml](../platforms/kubernetes/gpu-autoscaling-k8s/deepagents-nim.yaml)
 
 ## Managed Ollama in HCL
 

@@ -32,7 +32,9 @@ Use the linked configuration's family README and the [shared run procedure](../R
 - [hermes-dgx-spark.yaml](../platforms/docker/vllm/dgx-spark/hermes-dgx-spark.yaml)
 - [hermes-dgx-station.yaml](../platforms/docker/vllm/dgx-station/hermes-dgx-station.yaml)
 - [hermes-windows-wsl2-rtx-spark.yaml](../platforms/docker/vllm/rtx-spark-wsl2/hermes-windows-wsl2-rtx-spark.yaml)
+- [hermes-vllm.yaml](../platforms/kubernetes/gpu-autoscaling-k8s/hermes-vllm.yaml)
 - [two-runtimes.yaml](../platforms/kubernetes/gpu-autoscaling/two-runtimes.yaml)
+- [two-runtimes.yaml](../platforms/kubernetes/gpu-autoscaling-k8s/two-runtimes.yaml)
 - [hosted-nvidia.yaml](../platforms/kubernetes/hosted-inference/hosted-nvidia.yaml)
 - [managed-oidc.yaml](../platforms/kubernetes/managed-oidc.yaml)
 
@@ -46,6 +48,7 @@ Use the linked configuration's family README and the [shared run procedure](../R
 - [deepagents-dgx-station.yaml](../platforms/docker/vllm/dgx-station/deepagents-dgx-station.yaml)
 - [deepagents-windows-wsl2-rtx-spark.yaml](../platforms/docker/vllm/rtx-spark-wsl2/deepagents-windows-wsl2-rtx-spark.yaml)
 - [managed-podman.yaml](../platforms/podman/managed-podman.yaml)
+- [deepagents-nim.yaml](../platforms/kubernetes/gpu-autoscaling-k8s/deepagents-nim.yaml)
 
 ## mini-swe-agent
 
@@ -90,7 +93,9 @@ Use the linked configuration's family README and the [shared run procedure](../R
 - [openclaw-windows-wsl2-rtx-spark.yaml](../platforms/docker/vllm/rtx-spark-wsl2/openclaw-windows-wsl2-rtx-spark.yaml)
 - [external-gateway.yaml](../platforms/kubernetes/external-gateway.yaml)
 - [openclaw-ollama.yaml](../platforms/kubernetes/gpu-autoscaling/openclaw-ollama.yaml)
+- [openclaw-ollama.yaml](../platforms/kubernetes/gpu-autoscaling-k8s/openclaw-ollama.yaml)
 - [two-runtimes.yaml](../platforms/kubernetes/gpu-autoscaling/two-runtimes.yaml)
+- [two-runtimes.yaml](../platforms/kubernetes/gpu-autoscaling-k8s/two-runtimes.yaml)
 - [hosted-nvidia.yaml](../platforms/kubernetes/hosted-inference/hosted-nvidia.yaml)
 - [managed-development.yaml](../platforms/kubernetes/managed-development.yaml)
 - [managed-oidc.yaml](../platforms/kubernetes/managed-oidc.yaml)

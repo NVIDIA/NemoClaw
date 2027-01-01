@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Overlay for Hermes + vLLM serving Nemotron 3 Ultra 550B NVFP4. NVIDIA's
+# Hugging Face card: on B200, the NVFP4 checkpoint fits on four GPUs. Set
+# tensorParallelSize 4 and pass --enable-expert-parallel. Pass this file as
+# HPA_VALUES (Helm still loads chart values.yaml first).
+#
+#   NAMESPACE=nemoclaw-gpu INFERENCE_RUNTIME=vllm RELEASE=nemoclaw-gpu-vllm \
+#     INFERENCE_MODEL=nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-NVFP4 \
+#     HPA_VALUES=values-vllm-nemotron-3-ultra-nvfp4.yaml \
+#     GPU_PER_POD=4 VLLM_TENSOR_PARALLEL_SIZE=4 \
+#     MAX_REPLICAS=2 ROLLOUT_TIMEOUT=14400 ENABLE_ENVOY_LB=1 \
+#     ./scripts/install-hpa.sh
+#
+# Two replicas at four GPUs each fill one 8-GPU B200 node. Ultra BF16 needs
+# eight B200s for one replica; this overlay is NVFP4, which does not.
+inference:
+  runtime: vllm
+  model: nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-NVFP4
+
+gpuScaling:
+  perPodGpu: 4
+  perPodCpuRequest: "32"
+  perPodCpuLimit: "64"
+  perPodMemory: "512Gi"
+  perPodMemoryLimit: "1Ti"
+
+vllm:
+  # Chart default nvcr.io/nvidia/vllm cannot load nemotron_h. NVIDIA's
+  # Ultra card uses this image.
+  image:
+    repository: vllm/vllm-openai
+    tag: v0.22.0
+    digest: ""
+  tensorParallelSize: 4
+  shmSize: 128Gi
+  maxModelLen: 262144
+  gpuMemoryUtilization: 0.9
+  extraArgs:
+    - --trust-remote-code
+    - --enable-expert-parallel
+    - --kv-cache-dtype
+    - fp8
+    - --enable-chunked-prefill
+    - --enable-prefix-caching
+    - --max-num-seqs
+    - "16"
+    - --max-num-batched-tokens
+    - "32768"
+    - --mamba-ssm-cache-dtype
+    - float16
+    - --mamba-backend
+    - flashinfer
+    - --reasoning-parser
+    - nemotron_v3
+    - --enable-auto-tool-choice
+    - --tool-call-parser
+    - qwen3_coder
+  persistence:
+    enabled: true
+    size: 500Gi
+    storageClass: ""
+    accessMode: ReadWriteMany
+    hostPath: /var/lib/nemoclaw-gpu/vllm
+
+probes:
+  readinessChecksInference: true
+  startupProbeSeconds: 14400
