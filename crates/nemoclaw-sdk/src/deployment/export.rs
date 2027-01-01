@@ -433,7 +433,13 @@ fn export_sandbox(expected: &Row, observed: &Row) -> Result<(), Error> {
     let value = |row: &Row, key: &str| row.get(key).map(String::as_str).unwrap_or("").to_owned();
     // JSON inputs compare as the provider records them.
     let json = |row: &Row, key: &str| recorded("sandbox", key, &value(row, key));
+    // CPU, memory, and GPU count compare as rows carry them; an omitted
+    // declaration or observation is empty, so a live limit the document
+    // never declared is drift, as is a declared one the sandbox lost.
     if value(observed, "image") != value(expected, "image")
+        || ["cpu", "memory", "gpu_count"]
+            .iter()
+            .any(|key| value(observed, key) != value(expected, key))
         || ["policy_json", "provider_names_json"]
             .iter()
             .any(|key| json(observed, key) != json(expected, key))
@@ -522,6 +528,77 @@ mod tests {
             exported_examples += 1;
         }
         assert!(exported_examples > 20, "examples were not found");
+    }
+
+    /// A sandbox's live CPU, memory, and GPU count are part of its
+    /// configuration: export refuses when they differ from what the document
+    /// declares, whether the document omits them or declares other values,
+    /// and accepts them when they agree.
+    #[test]
+    fn export_refuses_sandbox_cpu_memory_and_gpu_drift() {
+        let mut document =
+            Document::parse(include_bytes!("../../tests/fixtures/config/local.yaml").as_slice())
+                .unwrap();
+        let generations = generations(&document);
+        let observations = echoed(&document, &generations);
+        let address = compile::targets(&document, &generations)
+            .unwrap()
+            .into_iter()
+            .find(|target| target.kind == "sandbox")
+            .unwrap()
+            .address;
+        // The document declares none of them; the live sandbox reports all.
+        for (field, value) in [
+            ("cpu", json!("2")),
+            ("memory", json!("4Gi")),
+            ("gpu_count", json!(2)),
+        ] {
+            let mut drifted = observations.clone();
+            drifted.get_mut(&address).unwrap()[field] = value;
+            assert!(
+                exported(document.clone(), &generations, &drifted).is_err(),
+                "undeclared {field} drift was exported"
+            );
+        }
+        // The document declares them; the live sandbox reports other values,
+        // or none. State carries the GPU count as a typed number, where the
+        // echoed row carries its string form.
+        let sandbox = document.spec.sandboxes.get_mut("assistant").unwrap();
+        sandbox.cpu = Some("1500m".into());
+        sandbox.memory = Some("4Gi".into());
+        sandbox.gpus = Some(1);
+        let generations = self::generations(&document);
+        let mut observations = echoed(&document, &generations);
+        observations.get_mut(&address).unwrap()["gpu_count"] = json!(1);
+        assert_eq!(
+            exported(document.clone(), &generations, &observations).unwrap(),
+            document
+        );
+        for (field, value) in [
+            ("cpu", Some(json!("2"))),
+            ("cpu", None),
+            ("memory", Some(json!("8Gi"))),
+            ("memory", None),
+            ("gpu_count", Some(json!(2))),
+            ("gpu_count", None),
+        ] {
+            let mut drifted = observations.clone();
+            match value {
+                Some(value) => drifted.get_mut(&address).unwrap()[field] = value,
+                None => {
+                    drifted
+                        .get_mut(&address)
+                        .unwrap()
+                        .as_object_mut()
+                        .unwrap()
+                        .remove(field);
+                }
+            }
+            assert!(
+                exported(document.clone(), &generations, &drifted).is_err(),
+                "declared {field} drift was exported"
+            );
+        }
     }
 
     /// Export refreshes with only the graph's provider configuration. Each
