@@ -205,6 +205,12 @@ impl RenderContext {
         terminal_text(&command)
     }
 
+    /// `None` when `input` names standard input (`-`), which is not a file path;
+    /// quoted as a file's path, `-` would become `./-`.
+    fn file_input(input: Option<&std::path::Path>) -> Option<&std::path::Path> {
+        input.filter(|path| *path != std::path::Path::new("-"))
+    }
+
     /// The command to retry `operation` after `error`: in this run's state,
     /// or, when that state holds another deployment, in a separate one.
     pub(crate) fn retry_command(
@@ -213,13 +219,13 @@ impl RenderContext {
         operation: &str,
         input: Option<&std::path::Path>,
     ) -> String {
+        let input = Self::file_input(input);
         if !binds_another_deployment(error) || self.holds_deployment_of(input) {
             return self.follow_up_command(operation, input);
         }
         let mut command = self.nemoclaw_in(operation, &separate_state_dir(&self.state_dir));
         command.push(' ');
-        // `-` is standard input; quoted as a file's path, it would become `./-`.
-        match input.filter(|path| *path != std::path::Path::new("-")) {
+        match input {
             Some(path) => command.push_str(&shell_word(&path.display().to_string())),
             None => command.push('-'),
         }
@@ -229,7 +235,7 @@ impl RenderContext {
     /// Whether this run's state holds the deployment that `input` describes:
     /// the same `metadata.uid`, so the conflict is its gateway kind.
     fn holds_deployment_of(&self, input: Option<&std::path::Path>) -> bool {
-        let Some(uid) = input.and_then(document_uid) else {
+        let Some(uid) = Self::file_input(input).and_then(document_uid) else {
             return false;
         };
         state_uid(&self.state_dir).as_deref() == Some(uid.as_str())
@@ -847,12 +853,9 @@ fn operation(result: &OperationResult, context: &RenderContext) -> String {
             && !result.deferred.is_empty()
             && let Some(input) = &context.input
         {
-            // `-` is standard input, where plan read the document; quoted as
-            // a file's path, it would become `./-`.
-            let input = Some(input.as_path()).filter(|input| *input != std::path::Path::new("-"));
             output.push_str(&format!(
                 "Next: {}\n",
-                context.follow_up_command("apply", input)
+                context.follow_up_command("apply", RenderContext::file_input(Some(input)))
             ));
         }
     }
@@ -1357,7 +1360,7 @@ pub(crate) fn render_error(
                     "{} --discard-sandbox-files",
                     context.operation.to_lowercase()
                 ),
-                context.input.as_deref(),
+                RenderContext::file_input(context.input.as_deref()),
             ),
         ))),
         Some(Error::DockerModelUpdateRefused { service }) => Some(Cow::Owned(format!(
@@ -2574,24 +2577,38 @@ mod tests {
     #[test]
     fn unkept_sandbox_file_refusal_says_how_to_keep_or_discard_them() {
         for command in ["plan", "apply"] {
-            let cli = Cli::try_parse_from(["nemoclaw", command, "spark.yaml"]).unwrap();
-            let context = RenderContext::new(&cli);
-            let error = Error::SandboxFilesNotKept {
-                sandboxes: vec!["assistant".into()],
-            };
-            let json: Value =
-                serde_json::from_str(&render_error(&error, OutputFormat::Json, &context)).unwrap();
-            let help = json["help"].as_str().unwrap();
-            for expected in [
-                "spec.sandboxes.assistant.driverConfig",
-                "keep those mounts unchanged",
-                "docs/build-deploy/state.md#keeping-agent-files-on-mounted-volumes",
-                &format!("nemoclaw {command} --discard-sandbox-files"),
+            for (input, expected_input) in [
+                ("spark.yaml", "spark.yaml"),
+                ("-", "-"),
+                ("-leading.yaml", "./-leading.yaml"),
             ] {
-                assert!(help.contains(expected), "missing {expected}: {help}");
+                let cli = Cli::try_parse_from(["nemoclaw", command, "--", input]).unwrap();
+                let context = RenderContext::new(&cli);
+                let error = Error::SandboxFilesNotKept {
+                    sandboxes: vec!["assistant".into()],
+                };
+                let json: Value =
+                    serde_json::from_str(&render_error(&error, OutputFormat::Json, &context))
+                        .unwrap();
+                let help = json["help"].as_str().unwrap();
+                for expected in [
+                    "spec.sandboxes.assistant.driverConfig",
+                    "keep those mounts unchanged",
+                    "docs/build-deploy/state.md#keeping-agent-files-on-mounted-volumes",
+                    &format!("nemoclaw {command} --discard-sandbox-files {expected_input}"),
+                ] {
+                    assert!(help.contains(expected), "missing {expected}: {help}");
+                }
+                if input == "-" {
+                    assert!(!help.contains("./-"), "{help}");
+                    assert_eq!(
+                        context.retry_command(&error, command, Some(std::path::Path::new("-"))),
+                        format!("nemoclaw {command} -")
+                    );
+                }
+                let text = render_error(&error, OutputFormat::Text, &context);
+                assert!(text.contains(help), "{text}");
             }
-            let text = render_error(&error, OutputFormat::Text, &context);
-            assert!(text.contains(help), "{text}");
         }
     }
 
