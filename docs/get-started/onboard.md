@@ -162,6 +162,7 @@ For OpenClaw and Hermes, the network checklist offers `github`, `npm`, `pypi`, `
 Use **Up/Down** to move, **Space** to toggle selections, and **Enter** to continue.
 The checklist starts with the chosen tier's presets checked. Leaving all presets unchecked preserves the existing access.
 The Brave preset permits network access; it does not configure search or credentials.
+The Hugging Face preset permits downloads from `huggingface.co` and its `hf.co` storage hosts, and inference requests to `router.huggingface.co`; it does not permit uploads.
 
 Large selections can currently fail during apply because NemoClaw stores the policy input in an OpenShell annotation with an 8,192-byte value limit.
 Selecting all seven presets exceeded that limit in testing; GitHub, npm, and PyPI together passed on both harnesses.

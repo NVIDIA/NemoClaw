@@ -417,6 +417,47 @@ mod tests {
     }
 
     #[test]
+    fn the_hugging_face_preset_follows_download_redirects_without_allowing_uploads() {
+        let (capabilities, mut state) = journey(|_| {});
+        state
+            .answer(&capabilities, NETWORK_PRESETS, Some(json!(["huggingface"])))
+            .unwrap();
+        let grants = &state.values()["spec"]["sandboxes"]["assistant"]["network"]["grants"];
+        for name in ["huggingface", "huggingface-tools"] {
+            let grant: nemoclaw_sdk::config::Grant =
+                serde_json::from_value(grants[name].clone()).unwrap();
+            // huggingface.co serves small files itself and redirects the rest:
+            // https://huggingface.co/docs/hub/models-downloading#downloading-behind-a-proxy-or-firewall
+            for host in [
+                "huggingface.co",
+                "cas-server.xethub.hf.co",
+                "cas-server.xethub-eu.hf.co",
+                "transfer.xethub.hf.co",
+                "transfer.xethub-eu.hf.co",
+                "us.aws.cdn.hf.co",
+                "us.gcp.cdn.hf.co",
+                "cdn-lfs-us-1.hf.co",
+                "cdn-lfs-eu-1.hf.co",
+            ] {
+                let methods: Vec<_> = grant
+                    .endpoints
+                    .iter()
+                    .filter(|endpoint| {
+                        openshell_core::host_pattern::host_matches(
+                            endpoint.host.as_deref().unwrap(),
+                            host,
+                        )
+                        .unwrap()
+                    })
+                    .flat_map(|endpoint| endpoint.rules.as_deref().unwrap())
+                    .map(|rule| rule.allow.method.as_deref().unwrap())
+                    .collect();
+                assert_eq!(methods, ["GET"], "{name} on {host}");
+            }
+        }
+    }
+
+    #[test]
     fn deselection_restores_absent_and_empty_network_settings() {
         for network in [None, Some(json!({})), Some(json!({"grants":{}}))] {
             let (capabilities, mut state) = journey(|values| {

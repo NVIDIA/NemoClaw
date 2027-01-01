@@ -2932,6 +2932,7 @@ dependencies = [
  "getrandom 0.4.4",
  "jsonschema 0.61.2",
  "nemoclaw-sdk",
+ "openshell-core",
  "serde",
  "serde-saphyr 1.3.0",
  "serde_json",
