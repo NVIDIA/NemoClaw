@@ -30,7 +30,9 @@ use std::{
 /// `block`, which sleeps 30 s unless the SDK interrupts it, or `stubborn`, which
 /// ignores interrupts, records its process ID in `root.apply-pid`, and sleeps
 /// 30 s; both exec `sleep` so that an interrupt reaches the sleeping process,
-/// because a shell that waits for a child can lose it),
+/// because a shell that waits for a child can lose it; or `malformed`, which
+/// prints an invalid UI line before the sandbox creation starts, creates
+/// `root.apply-started`, and execs `sleep 30` like `block`),
 /// `planning` (`ok` or `fail`, for `plan`), `state` (the `show -json` state),
 /// `outputs` (lines a successful apply prints after its events, such as
 /// OpenTofu's final `outputs` message), and the name of a saved plan (the
@@ -60,6 +62,11 @@ case "$1" in
     # Handle interrupts before the first event, which tests cancel at.
     case "$mode" in
       stubborn) trap '' INT; printf '%s\n' "$$" > "$control/$stage.apply-pid" ;;
+      malformed)
+        printf '%s\n' '{"type":"version","ui":"1.0"}' 'not-json'
+        printf '%s\n' '{"type":"apply_start","hook":{"resource":{"addr":"openshell_sandbox.assistant","resource_type":"openshell_sandbox"},"action":"create"}}'
+        : > "$control/$stage.apply-started"
+        exec sleep 30 ;;
     esac
     printf '%s\n' '{"type":"version","ui":"1.0"}' '{"type":"apply_start","hook":{"resource":{"addr":"openshell_kubernetes_storage.runtime","resource_type":"openshell_kubernetes_storage"},"action":"create"}}'
     case "$mode" in
