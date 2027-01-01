@@ -247,6 +247,10 @@ fn single_sandbox_examples_offer_existing_sdk_values_without_changing_them() {
             if entry.file_name() == "gtc-dc" {
                 continue;
             }
+            // Local recipe state, such as .local, is not a repository example.
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
             let path = entry.path();
             // The reference external gateway holds Helm values and Kubernetes manifests,
             // not NemoClaw documents; the chart contract test renders them.

@@ -530,6 +530,8 @@ fn example_discovery_includes_nested_yaml_and_yml_and_excludes_other_files() {
     }
     std::fs::write(root.path().join("nested/readme.md"), "not a deployment").unwrap();
     std::fs::write(root.path().join("nested/deeper/data.json"), "{}").unwrap();
+    std::fs::create_dir_all(root.path().join(".local")).unwrap();
+    std::fs::write(root.path().join(".local/hidden.yaml"), "name: hidden\n").unwrap();
     assert_eq!(
         examples::yaml_files(root.path())
             .into_iter()

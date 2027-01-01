@@ -1732,6 +1732,13 @@ pub(super) fn example_documents() -> Vec<(String, Document)> {
     fn walk(directory: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
         for entry in fs::read_dir(directory).unwrap() {
             let path = entry.unwrap().path();
+            // Local recipe state, such as .local, is not a repository example.
+            if path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+            {
+                continue;
+            }
             // The reference external gateway holds Helm values and Kubernetes manifests,
             // not NemoClaw documents; the chart contract test renders them.
             if path.ends_with("platforms/kubernetes/external-gateway") {

@@ -6,8 +6,13 @@ pub fn yaml_files(directory: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(directory).unwrap() {
         let entry = entry.unwrap();
+        let name = entry.file_name();
         // Event aliases are covered through their canonical platform files.
-        if entry.file_name() == "gtc-dc" {
+        if name == "gtc-dc" {
+            continue;
+        }
+        // Local recipe state, such as .local, is not a repository example.
+        if name.to_string_lossy().starts_with('.') {
             continue;
         }
         let path = entry.path();
