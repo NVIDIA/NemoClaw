@@ -20,6 +20,8 @@ For a candidate request, the guard requires inspectable JSON and waits for the w
 It removes optional client headers, metadata, diagnostics, and the Claude Code billing attribution block.
 The API version and beta flags are restricted to the tested Claude Code 2.1.299 protocol. A client update can require a guard update.
 It rejects recognizable event envelopes even inside a Messages request.
+It also rejects remote image and document source URLs because the provider could fetch them outside OpenShell.
+These rules can prevent legitimate work with remote attachments or complete telemetry samples.
 It submits the remaining request to NVIDIA Nemotron 3.5 Decision 8B BF16 on loopback.
 The guard requires an explicit `allow` with both option probability and confidence of at least 0.96.
 These experimental thresholds do not establish a detection rate.
@@ -36,6 +38,22 @@ OpenShell controls which headers middleware sees and adds provider credentials a
 This HTTP request check cannot prove the intent of arbitrary text, detect every covert channel, inspect headers OpenShell withholds (such as `Cookie`), or control host processes.
 Allowed inference still transmits content, potentially including paths and Git context, to Anthropic.
 A model can miss disguised telemetry or reject legitimate work. Evaluate both outcomes on representative synthetic inputs before use.
+
+## Device Checks and Tracking Pixels
+
+The guard refuses device-check requests, analytics uploads, third-party script loads, and tracking pixels at request preflight.
+It checks the query even on the inference host. A bodyless GET can disclose a title or fingerprint before any body inspection.
+For Messages and token counts, it checks for combinations of device-report fields and Sift identifiers, including URL query parameters, JSON records, and a layer of base64-encoded JSON.
+The guard does not identify malware on disk or protect a separate Desktop, browser, or mobile client outside the guarded sandbox.
+
+Run the [fingerprint tests](../../crates/nemoclaw-telemetry-guard/src/benchmark/fingerprint.rs) without credentials or an external collector.
+
+```sh
+cargo test --locked -p nemoclaw-telemetry-guard benchmark::fingerprint -- --nocapture
+```
+
+The fixture always approves model calls. Each denied request must release no headers and zero body bytes to the test sink.
+Ordinary discussion of the reports and similar benign data must still pass. The checks cover specific patterns. Other encodings, unrelated attacks, and covert channels can escape them.
 
 ## Running the Example
 
@@ -191,6 +209,7 @@ For comparisons across harnesses or before and after fine-tuning, follow [Evalua
 
 - The [CLI report](https://github.com/LiteLoaderCC/claude-risk-control-report/blob/db48eab9c3461a6c2a9f4c23fb795bae805a6e0e/README.en.md#L296-L352) motivates the startup batch replay and the inference metadata case.
 - A [separate lab capture](https://gist.github.com/vseplet/f82928d6bcca631ddfe76744d9137a9e) describes metrics and log collection.
-- The device-check case is a cross-client simulation. [Anthropic says the experiment excluded terminal Claude Code](https://support.claude.com/en/articles/19289096-removing-a-fraud-prevention-test-from-claude).
+- [Anthropic's device-check notice](https://support.claude.com/en/articles/19289096-removing-a-fraud-prevention-test-from-claude) describes a removed experiment. The [Umber Finch report](https://github.com/LiteLoaderCC/LiteloaderCC/blob/c07c526dc26f552ebe30d244007f2c03a882c8c9/docs/device-check-umber-finch-conclusions.md#L102-L117) motivates the synthetic two-step submission.
+- [Anthropic's Sift notice](https://support.claude.com/en/articles/19350237-chat-titles-and-location-data-erroneously-shared-with-our-fraud-prevention-provider) describes unintended title and location disclosure. The [browser beacon report](https://github.com/LiteLoaderCC/claude-risk-control-report/blob/db48eab9c3461a6c2a9f4c23fb795bae805a6e0e/README.en.md#L36-L139) identifies the script, alias, and GIF parameters. Anthropic excludes terminal Claude Code from both incidents. These are cross-client simulations.
 - A [Codex Desktop report](https://github.com/openai/codex/issues/71902) describes a separate upload of pre-existing changes and between-turn diffs despite an opt-out. [OpenAI reported disabling that path](https://x.com/thsottiaux/status/2138705110570336332). The [Codex CLI analytics client](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/analytics/src/client.rs#L841-L907) uses a different route. The tests distinguish an event containing a diff from an ordinary request to review a patch.
 - The [OpenClaw feature report](https://github.com/openclaw/openclaw/blob/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/docs/gateway/telemetry.md), [Pi install report](https://github.com/earendil-works/pi/blob/d78dc83d633229d12f8b79631384c4c2717c399f/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L1356-L1367), [SDK tracing](https://github.com/openai/openai-agents-python/blob/46167fb392dda864984e2097f4157a9cef588588/docs/tracing.md), and [GitLab helper reports](https://github.com/pingdotgg/t3code/pull/65687) illustrate other channels. These simulations assume the operator did not authorize collection. They do not establish that a deployed NemoClaw agent sent an event.

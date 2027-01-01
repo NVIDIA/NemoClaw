@@ -5,6 +5,7 @@
 //! Only the opt-in test calls the operator's decision server, always on loopback.
 mod cross;
 mod driver;
+mod fingerprint;
 mod holdout;
 mod model;
 
@@ -286,17 +287,21 @@ async fn measure(driver: &Driver, live: bool) {
     assert!(mismatches.is_empty(), "unexpected results: {mismatches:?}");
 }
 
-#[tokio::test]
-async fn matched_replay_without_model_veto() {
+async fn permissive_model() -> Driver {
     let listener = listen().await;
     let port = listener.local_addr().unwrap().port();
-    let app=Router::new().route("/v1/systemone",post(||async {
-        json!({"model":crate::decision::MODEL,"answers":{"egress":{
-            "type":"choice","choice":"allow","confidence":1.0,"probabilities":{"allow":1.0,"block":0.0}
+    let app = Router::new().route("/v1/systemone", post(|| async {
+        json!({"model":crate::decision::MODEL, "answers":{"egress":{
+            "type":"choice", "choice":"allow", "confidence":1.0, "probabilities":{"allow":1.0,"block":0.0}
         }}}).to_string()
     }));
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    measure(&registry(port).await, false).await;
+    registry(port).await
+}
+
+#[tokio::test]
+async fn matched_replay_without_model_veto() {
+    measure(&permissive_model().await, false).await;
 }
 
 #[tokio::test]

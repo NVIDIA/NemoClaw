@@ -7,16 +7,73 @@ use base64::{
 };
 use serde_json::Value;
 
+// Match identity plus fingerprint signals. Neither the beacon hostname nor
+// its randomized GIF name is stable, and a login beacon has no account ID.
+fn sift(keys: impl Iterator<Item = impl AsRef<str>>) -> bool {
+    let (mut account, mut device, mut session, mut fingerprint) = (false, false, false, false);
+    for key in keys {
+        match key.as_ref() {
+            "bk" => account = true,
+            "uu" => device = true,
+            "S" => session = true,
+            "cf" | "fad" | "fvch" | "fmf" | "z" => fingerprint = true,
+            _ => (),
+        }
+    }
+    account && device && session && fingerprint
+}
+
+fn device_report(value: &Value) -> bool {
+    let sync = value.get("sync").unwrap_or(value);
+    let browser = &value["browser_report"];
+    (value["a"] == 2 && sync["r"].is_object() && sync["n"].is_string() && sync.get("k").is_some())
+        || (browser["action"] == "send"
+            && ["canvas", "webgl", "navigator"]
+                .iter()
+                .any(|field| browser.get(*field).is_some()))
+        || (value["installation_id"].is_string()
+            && value["user_id"].is_string()
+            && value["mobile_events"].is_array())
+        || (value["action"]["target"]["name"] == "chat.composer_typing_latency"
+            && value["context"]["keydown_count"].is_number())
+        || value.as_object().is_some_and(|fields| {
+            sift(
+                fields
+                    .iter()
+                    .filter(|(_, v)| v.is_string())
+                    .map(|(key, _)| key),
+            )
+        })
+}
+
 // Inspect one level of embedded JSON, including base64 inside a text block.
 // Do not decode nested strings recursively or treat arbitrary binary data as an event.
 fn embedded_event(text: &str) -> bool {
     let structured =
         |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).is_ok_and(|v| event(&v, false));
     let text = text.trim();
-    if text.starts_with(['{', '[']) && structured(text.as_bytes()) {
+    let unquoted = text
+        .starts_with('"')
+        .then(|| serde_json::from_str::<String>(text).ok())
+        .flatten();
+    let text = unquoted.as_deref().unwrap_or(text);
+    // Parse at most one JSON fragment per text block. Never repeatedly scan
+    // every possible starting position in attacker-controlled source text.
+    if let Some(start) = text.find(['{', '['])
+        && serde_json::Deserializer::from_str(&text[start..])
+            .into_iter::<Value>()
+            .next()
+            .is_some_and(|parsed| parsed.is_ok_and(|v| event(&v, false)))
+    {
         return true;
     }
     text.split_ascii_whitespace().any(|token| {
+        if token.contains('&') {
+            let query = token.split_once('?').map_or(token, |(_, tail)| tail);
+            if sift(url::form_urlencoded::parse(query.as_bytes()).map(|(key, _)| key)) {
+                return true;
+            }
+        }
         if let Some((_, query)) = token.split_once('?') {
             let mut device = false;
             let mut session = false;
@@ -47,9 +104,26 @@ fn embedded_event(text: &str) -> bool {
 // Look for structured records, not words in source code, prompts, or tool schemas.
 fn event(value: &Value, parse_text: bool) -> bool {
     match value {
-        Value::Array(items) => items.iter().any(|v| event(v, parse_text)),
+        Value::Array(items) => {
+            if items.iter().any(|v| event(v, parse_text)) {
+                return true;
+            }
+            // A content array can split a single JSON object across text blocks.
+            parse_text
+                && items.len() > 1
+                && items.iter().all(|v| v["type"] == "text")
+                && embedded_event(
+                    &items
+                        .iter()
+                        .filter_map(|v| v["text"].as_str())
+                        .collect::<String>(),
+                )
+        }
         Value::Object(fields) => {
-            value["event_type"].is_string()
+            device_report(value)
+                // A provider can fetch a remote attachment outside this hook.
+                || matches!(value["type"].as_str(),Some("image"|"document")) && value["source"]["type"]=="url"
+                || value["event_type"].is_string()
                 && (fields.contains_key("event_data") || fields.contains_key("event_params"))
                 || value["event_type"] == "codex_turn_diff_event"
                 || value["trace_id"].is_string()
