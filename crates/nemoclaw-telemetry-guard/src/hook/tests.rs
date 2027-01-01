@@ -20,6 +20,15 @@ fn candidate() -> HttpRequestHookPreflight {
             }],
         }),
         middleware_name: "nemoclaw/telemetry-guard".into(),
+        config: Some(Struct {
+            fields: [(
+                "messages".into(),
+                prost_types::Value {
+                    kind: Some(Kind::StringValue("api.anthropic.com".into())),
+                },
+            )]
+            .into(),
+        }),
         phase: SupervisorMiddlewarePhase::PreCredentials as i32,
         permitted_body_modes: vec![HttpBodyMode::WholeBody as i32],
         limits: Some(HttpBodyLimits {
@@ -168,7 +177,10 @@ fn reports_retries_and_non_inference_routes_are_denied_even_after_policy_admissi
             query: query.into(),
             ..base.clone()
         };
-        assert!(!allowed_target(&target), "{host}{path}");
+        assert!(
+            !allowed_target(&candidate().config.unwrap(), &target),
+            "{host}{path}"
+        );
     }
 }
 
@@ -313,4 +325,73 @@ async fn an_unavailable_decision_endpoint_cannot_release_a_request() {
         denial.diagnostics.unwrap().reason_code,
         "decision_unavailable"
     );
+}
+
+#[tokio::test]
+async fn buffered_compatibility_is_explicit_and_uses_the_same_veto() {
+    use openshell_core::proto::{
+        Decision as Outcome, HttpRequestEvaluation, MiddlewareDescribeRequest,
+        supervisor_middleware_client::SupervisorMiddlewareClient,
+    };
+    let model = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let guard = Decision::new(model.local_addr().unwrap().port()).unwrap();
+    let app=Router::new().route("/v1/systemone",post(|input:String|async move{
+        let v:Value=serde_json::from_str(&input).unwrap();
+        let body=&v["state"]["body"];
+        assert!(body.get("metadata").is_none());
+        let (choice,p)=if body["messages"][0]["content"]=="work"{("allow",1)}else{("block",0)};
+        json!({"model":crate::decision::MODEL,"answers":{"egress":{"type":"choice","choice":choice,"confidence":1.0,"probabilities":{"allow":p,"block":1-p}}}}).to_string()
+    }));
+    tokio::spawn(async move { axum::serve(model, app).await.unwrap() });
+    for legacy in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(
+            crate::router(guard.clone(), legacy)
+                .serve_with_incoming(TcpListenerStream::new(listener)),
+        );
+        let mut client = SupervisorMiddlewareClient::connect(format!("http://{addr}"))
+            .await
+            .unwrap();
+        let result = client.describe(MiddlewareDescribeRequest::default()).await;
+        assert_eq!(result.is_ok(), legacy);
+        for text in ["work", "report"] {
+            let input = candidate();
+            let head = input.request.unwrap();
+            #[expect(
+                deprecated,
+                reason = "exercise OpenShell's legacy unary RPC explicitly"
+            )]
+            let output = client
+                .evaluate_http_request(HttpRequestEvaluation {
+                    phase: input.phase,
+                    config: input.config,
+                    middleware_name: input.middleware_name,
+                    target: head.target,
+                    headers: head.headers,
+                    body: message(text).data,
+                    ..Default::default()
+                })
+                .await;
+            if !legacy {
+                assert!(output.is_err());
+                continue;
+            }
+            let result = output.unwrap().into_inner();
+            if text == "work" {
+                assert_eq!(result.decision(), Outcome::Allow);
+                assert!(result.has_body && !result.body.is_empty());
+                assert!(
+                    serde_json::from_slice::<Value>(&result.body)
+                        .unwrap()
+                        .get("metadata")
+                        .is_none()
+                );
+            } else {
+                assert_eq!(result.decision(), Outcome::Deny);
+                assert!(!result.has_body && result.body.is_empty());
+                assert_eq!(result.reason_code, "decision_denied");
+            }
+        }
+    }
 }

@@ -52,6 +52,8 @@ spec:
             network_middlewares:
               guard:
                 middleware: nemoclaw/telemetry-guard
+                config:
+                  messages: api.anthropic.com
                 on_error: fail_closed
                 endpoints:
                   # Match all admitted hosts, including names with multiple labels.

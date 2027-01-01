@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-//! Operator-run, loopback-only OpenShell middleware for the experimental Claude Code configuration.
+//! Operator-run, loopback-only OpenShell middleware for agent inference.
 
 #[cfg(test)]
 mod benchmark;
@@ -12,7 +12,8 @@ use clap::Parser;
 use decision::Decision;
 use openshell_core::{
     extension_protocol::{
-        ExtensionFamily, http_hooks_middleware_metadata, validate_gateway_metadata,
+        ExtensionFamily, extension_metadata, http_hooks_middleware_metadata,
+        validate_gateway_metadata,
     },
     middleware::{
         HttpRequestHookResultStream, HttpResponseHookResultStream, WebSocketResponseStream,
@@ -41,21 +42,37 @@ struct Args {
     /// Local Nemotron Decision /v1/systemone port.
     #[arg(long, default_value_t = 8000)]
     decision_port: u16,
+    /// Use the older buffered EvaluateHttpRequest protocol for pre-HttpHooks peers.
+    #[arg(long)]
+    legacy_buffered: bool,
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     let guard = Decision::new(args.decision_port)?;
-    router(guard)
+    router(guard, args.legacy_buffered)
         .serve(([127, 0, 0, 1], args.port).into())
         .await?;
     Ok(())
 }
 
-fn router(guard: Decision) -> tonic::transport::server::Router {
+#[derive(Clone)]
+struct Service {
+    guard: Decision,
+    legacy_buffered: bool,
+}
+
+fn router(guard: Decision, legacy_buffered: bool) -> tonic::transport::server::Router {
     Server::builder()
-        .add_service(SupervisorMiddlewareServer::new(guard.clone()))
+        .add_service(
+            SupervisorMiddlewareServer::new(Service {
+                guard: guard.clone(),
+                legacy_buffered,
+            })
+            .max_decoding_message_size(MESSAGE_LIMIT)
+            .max_encoding_message_size(MESSAGE_LIMIT),
+        )
         .add_service(
             HttpHooksServer::new(guard)
                 .max_decoding_message_size(MESSAGE_LIMIT)
@@ -64,21 +81,26 @@ fn router(guard: Decision) -> tonic::transport::server::Router {
 }
 
 #[tonic::async_trait]
-impl SupervisorMiddleware for Decision {
+impl SupervisorMiddleware for Service {
     type EvaluateWebSocketSessionStream = WebSocketResponseStream;
 
     async fn describe(
         &self,
         request: Request<MiddlewareDescribeRequest>,
     ) -> Result<Response<MiddlewareManifest>, Status> {
-        let extension = http_hooks_middleware_metadata(NAME, openshell_core::VERSION);
-        validate_gateway_metadata(
-            ExtensionFamily::SupervisorMiddleware,
-            NAME,
-            Some(&extension),
-            request.into_inner().gateway,
-        )
-        .map_err(|_| Status::failed_precondition("incompatible OpenShell HTTP hooks"))?;
+        let family = ExtensionFamily::SupervisorMiddleware;
+        let extension = if self.legacy_buffered {
+            extension_metadata(family, NAME, openshell_core::VERSION, [])
+        } else {
+            http_hooks_middleware_metadata(NAME, openshell_core::VERSION)
+        };
+        let gateway = request.into_inner().gateway;
+        // Pre-negotiation OpenShell sends an empty Describe request. Never
+        // downgrade a peer that sent incompatible protocol metadata.
+        if !self.legacy_buffered || gateway.is_some() {
+            validate_gateway_metadata(family, NAME, Some(&extension), gateway)
+                .map_err(|_| Status::failed_precondition("incompatible OpenShell middleware"))?;
+        }
         Ok(Response::new(MiddlewareManifest {
             name: NAME.into(),
             service_version: env!("CARGO_PKG_VERSION").into(),
@@ -97,25 +119,29 @@ impl SupervisorMiddleware for Decision {
         &self,
         request: Request<ValidateConfigRequest>,
     ) -> Result<Response<ValidateConfigResponse>, Status> {
-        let valid = request
-            .into_inner()
-            .config
-            .is_none_or(|config| config.fields.is_empty());
+        let input = request.into_inner();
+        let valid = input.middleware_name == NAME && hook::valid_config(input.config.as_ref());
         Ok(Response::new(ValidateConfigResponse {
             valid,
             reason: if valid {
                 String::new()
             } else {
-                "this guard accepts no settings".into()
+                "expected one or more exact hostnames for messages, responses or chat_completions"
+                    .into()
             },
         }))
     }
 
     async fn evaluate_http_request(
         &self,
-        _: Request<HttpRequestEvaluation>,
+        request: Request<HttpRequestEvaluation>,
     ) -> Result<Response<HttpRequestResult>, Status> {
-        Err(Status::unimplemented("requires HTTP hooks"))
+        if !self.legacy_buffered {
+            return Err(Status::unimplemented("requires HTTP hooks"));
+        }
+        Ok(Response::new(
+            hook::buffered(&self.guard, request.into_inner()).await,
+        ))
     }
 
     async fn evaluate_web_socket_session(

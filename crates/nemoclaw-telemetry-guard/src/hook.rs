@@ -18,22 +18,51 @@ use openshell_core::proto::{
 };
 use tonic::Status;
 
-fn allowed_target(target: &HttpRequestTarget) -> bool {
+use prost_types::{Struct, value::Kind};
+
+pub fn valid_config(config: Option<&Struct>) -> bool {
+    config.is_some_and(|c| {
+        !c.fields.is_empty()
+            && c.fields.iter().all(|(key, value)| {
+                matches!(key.as_str(), "messages" | "responses" | "chat_completions")
+                    && matches!(&value.kind,Some(Kind::StringValue(host)) if valid_host(host))
+            })
+    })
+}
+
+fn valid_host(host: &str) -> bool {
+    host.len() <= 253
+        && host.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+fn allowed_target(config: &Struct, target: &HttpRequestTarget) -> bool {
+    let api = match target.path.as_str() {
+        "/v1/messages" | "/v1/messages/count_tokens"
+            if matches!(target.query.as_str(), "" | "beta=true") =>
+        {
+            "messages"
+        }
+        "/v1/responses" if target.query.is_empty() => "responses",
+        "/v1/chat/completions" if target.query.is_empty() => "chat_completions",
+        _ => return false,
+    };
     target.scheme == "https"
-        && target.host.eq_ignore_ascii_case("api.anthropic.com")
         && target.port == 443
         && target.method == "POST"
-        && matches!(
-            target.path.as_str(),
-            "/v1/messages" | "/v1/messages/count_tokens"
-        )
-        && matches!(target.query.as_str(), "" | "beta=true")
+        && matches!(config.fields.get(api).and_then(|v| v.kind.as_ref()),Some(Kind::StringValue(host)) if target.host.eq_ignore_ascii_case(host))
 }
 
 struct Inspection {
     reply: HttpPreflightResult,
     limit: u64,
-    path: String,
+    target: HttpRequestTarget,
 }
 
 fn headers(headers: Vec<HttpHeader>) -> Result<Vec<HeaderMutation>, &'static str> {
@@ -119,13 +148,13 @@ fn supported_betas(value: &str) -> Result<String, &'static str> {
 fn preflight(input: HttpRequestHookPreflight) -> Result<Inspection, &'static str> {
     if input.middleware_name != NAME
         || input.phase() != SupervisorMiddlewarePhase::PreCredentials
-        || input.config.is_some_and(|config| !config.fields.is_empty())
+        || !valid_config(input.config.as_ref())
     {
         return Err("unexpected_binding");
     }
     let head = input.request.ok_or("missing_head")?;
     let target = head.target.ok_or("missing_target")?;
-    if !allowed_target(&target) {
+    if !allowed_target(input.config.as_ref().ok_or("missing_config")?, &target) {
         return Err("not_inference");
     }
     let limit = LIMIT.min(input.limits.map_or(0, |limits| limits.max_whole_body_bytes));
@@ -151,7 +180,7 @@ fn preflight(input: HttpRequestHookPreflight) -> Result<Inspection, &'static str
     Ok(Inspection {
         reply,
         limit,
-        path: target.path,
+        target,
     })
 }
 
@@ -178,7 +207,11 @@ pub async fn inspect(
     else {
         return Err(Status::invalid_argument("expected preflight"));
     };
-    let Inspection { reply, limit, path } = match preflight(input) {
+    let Inspection {
+        reply,
+        limit,
+        target,
+    } = match preflight(input) {
         Ok(inspection) => inspection,
         Err(reason) => return Ok(Box::pin(tokio_stream::once(Ok(result(deny(reason)))))),
     };
@@ -193,28 +226,86 @@ pub async fn inspect(
         };
         let reply = if body.data.len() as u64 > limit || !body.trailers.is_empty() {
             deny("cannot_inspect")
-        } else if let Some(value) = policy::inference(&body.data) {
-            match model.classify(&path, &value).await {
-                None => deny("decision_unavailable"),
-                Some(Verdict::Invalid) => deny("decision_invalid"),
-                Some(Verdict::Uncertain) => deny("decision_uncertain"),
-                Some(Verdict::Block) => deny("decision_denied"),
-                Some(Verdict::Allow) => {
-                    // Send only the parsed and sanitized JSON that the model reviewed.
-                    let bytes =
-                        serde_json::to_vec(&value).map_err(|_| Status::internal("invalid JSON"))?;
-                    Reply::WholeBodyResult(HttpWholeBodyResult {
-                        body: Some(Body::Replacement(bytes)),
-                        ..Default::default()
-                    })
-                }
-            }
         } else {
-            deny("not_inference")
+            match reviewed_body(&model, &target, &body.data).await {
+                Ok(bytes) => Reply::WholeBodyResult(HttpWholeBodyResult {
+                    body: Some(Body::Replacement(bytes)),
+                    ..Default::default()
+                }),
+                Err(reason) => deny(reason),
+            }
         };
         Ok(result(reply))
     });
     Ok(Box::pin(head.chain(body)))
+}
+
+// Both transports release only the parsed and sanitized body sent to the model.
+async fn reviewed_body(
+    model: &Decision,
+    target: &HttpRequestTarget,
+    data: &[u8],
+) -> Result<Vec<u8>, &'static str> {
+    let value = policy::inspect(&target.path, data).ok_or("not_inference")?;
+    match model.classify(&target.host, &target.path, &value).await {
+        None => Err("decision_unavailable"),
+        Some(Verdict::Invalid) => Err("decision_invalid"),
+        Some(Verdict::Uncertain) => Err("decision_uncertain"),
+        Some(Verdict::Block) => Err("decision_denied"),
+        Some(Verdict::Allow) => serde_json::to_vec(&value).map_err(|_| "invalid_json"),
+    }
+}
+
+use openshell_core::proto::{
+    Decision as Outcome, HttpBodyLimits, HttpRequestEvaluation, HttpRequestPreflightHead,
+    HttpRequestResult,
+};
+
+pub async fn buffered(model: &Decision, request: HttpRequestEvaluation) -> HttpRequestResult {
+    let reject = |reason: &str| HttpRequestResult {
+        decision: Outcome::Deny as i32,
+        reason_code: reason.into(),
+        ..Default::default()
+    };
+    let result = preflight(HttpRequestHookPreflight {
+        phase: request.phase,
+        middleware_name: request.middleware_name,
+        config: request.config,
+        request: Some(HttpRequestPreflightHead {
+            target: request.target,
+            headers: request.headers,
+        }),
+        declared_body_bytes: Some(request.body.len() as u64),
+        permitted_body_modes: vec![HttpBodyMode::WholeBody as i32],
+        limits: Some(HttpBodyLimits {
+            max_whole_body_bytes: LIMIT,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let mut inspection = match result {
+        Ok(inspection) => inspection,
+        Err(reason) => return reject(reason),
+    };
+    // Old peers allow removing visible headers but restrict writes to a
+    // private namespace. Drop beta flags if they would need rewriting.
+    for change in &mut inspection.reply.header_mutations {
+        if let Some(header_mutation::Operation::Write(write)) = &change.operation {
+            change.operation = Some(header_mutation::Operation::Remove(RemoveHeader {
+                name: write.name.clone(),
+            }));
+        }
+    }
+    match reviewed_body(model, &inspection.target, &request.body).await {
+        Err(reason) => reject(reason),
+        Ok(body) => HttpRequestResult {
+            decision: Outcome::Allow as i32,
+            body,
+            has_body: true,
+            header_mutations: inspection.reply.header_mutations,
+            ..Default::default()
+        },
+    }
 }
 
 #[cfg(test)]

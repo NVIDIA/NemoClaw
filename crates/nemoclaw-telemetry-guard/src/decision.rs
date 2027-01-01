@@ -23,10 +23,10 @@ impl Decision {
         Ok(Self { client, port })
     }
 
-    pub async fn classify(&self, path: &str, body: &Value) -> Option<Verdict> {
+    pub async fn classify(&self, destination: &str, path: &str, body: &Value) -> Option<Verdict> {
         self.evaluate(
             MODEL,
-            &json!({"destination": "api.anthropic.com", "path":path, "body":body}),
+            &json!({"destination": destination, "path":path, "body":body}),
         )
         .await
     }

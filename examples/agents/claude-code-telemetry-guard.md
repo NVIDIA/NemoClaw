@@ -8,6 +8,8 @@ Claude Sonnet handles inference at Anthropic. A separate model on your GPU decid
 The configuration asks Claude Code to disable optional traffic and attaches an operator-run guard to every admitted destination in that sandbox.
 The guard applies to every process, including subprocesses and other agents using the same Messages protocol.
 Other deployments keep their existing behavior.
+For a gateway you already operate, [attach the guard directly to OpenShell](../../crates/nemoclaw-telemetry-guard/README.md#using-the-guard-with-openshell).
+The example below selects only the Messages protocol. It does not enable Responses or Chat Completions.
 
 ## What Can Leave
 

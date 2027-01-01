@@ -3310,6 +3310,7 @@ dependencies = [
  "openshell-core",
  "openshell-policy",
  "openshell-supervisor-middleware",
+ "prost-types",
  "reqwest 0.13.5",
  "serde",
  "serde-saphyr 1.3.0",

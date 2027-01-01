@@ -7,6 +7,8 @@ use base64::{
 };
 use serde_json::Value;
 
+mod openai;
+
 // Match identity plus fingerprint signals. Neither the beacon hostname nor
 // its randomized GIF name is stable, and a login beacon has no account ID.
 fn sift(keys: impl Iterator<Item = impl AsRef<str>>) -> bool {
@@ -157,6 +159,37 @@ fn event(value: &Value, parse_text: bool) -> bool {
         Value::String(text) if parse_text => embedded_event(text),
         _ => false,
     }
+}
+
+// Keep provider-specific exceptions separate. An unrecognized route or field
+// never gets a permissive fallback merely because the body parses as JSON.
+pub fn inspect(path: &str, body: &[u8]) -> Option<Value> {
+    if matches!(path, "/v1/messages" | "/v1/messages/count_tokens") {
+        return inference(body);
+    }
+    let mut value: Value = serde_json::from_slice(body).ok()?;
+    if value["model"].as_str()?.is_empty()
+        || event(&value, true)
+        || !openai::valid_tools(path, &value)
+    {
+        return None;
+    }
+    let fields = value.as_object_mut()?;
+    for k in [
+        "metadata",
+        "diagnostics",
+        "user",
+        "safety_identifier",
+        "prompt_cache_key",
+    ] {
+        fields.remove(k);
+    }
+    if !openai::valid_request(path, fields) {
+        return None;
+    }
+    // Do not turn on optional provider-side retention by default.
+    fields.insert("store".into(), Value::Bool(false));
+    Some(value)
 }
 
 pub fn inference(body: &[u8]) -> Option<Value> {

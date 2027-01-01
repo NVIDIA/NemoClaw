@@ -1,7 +1,76 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Evaluating the Telemetry Decision Model
+# Telemetry Guard for OpenShell (Experimental)
+
+The guard is an external gRPC service. It uses OpenShell’s supervisor middleware interface and runs independently of the agent, the workspace manager and the gateway launcher.
+The [Claude Code example](../../examples/agents/claude-code-telemetry-guard.md) sets up one deployment with NemoClaw.
+You can also attach the binary to an existing OpenShell gateway without installing NemoClaw or rebuilding the agent image.
+
+## Using the Guard With OpenShell
+
+1. Build the binary from this source checkout. Copy the resulting executable to the trusted host running the decision model.
+   Use the [local BF16 model instructions](../../examples/agents/claude-code-telemetry-guard.md#running-the-example) and keep the model endpoint private.
+   Both processes can read the request body. Disable request logging and remote tracing.
+
+   ```sh
+   cargo build --locked --release -p nemoclaw-telemetry-guard
+   target/release/nemoclaw-telemetry-guard --port 50052 --decision-port 8000
+   ```
+
+2. Expose the loopback service through an authenticated HTTP/2 gRPC proxy that both the gateway and its supervisors can reach.
+   The proxy must verify [OpenShell extension tokens](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/extensibility/overview.mdx#authenticating-extensions) using your gateway’s issuer and public signing key, with audience `urn:openshell:extension:middleware:nemoclaw/telemetry-guard`.
+   Forward `SupervisorMiddleware` and `HttpHooks` to port 50052. Allow bidirectional streaming and messages larger than 4 MiB to accommodate the envelope.
+   The binary itself accepts plaintext on loopback and does not verify tokens.
+
+3. Add this entry to the gateway’s TOML. Replace the endpoint with the proxy’s address, configure a trusted CA if necessary, and restart the gateway.
+   The registered service must be available during discovery.
+
+   ```toml
+   [[openshell.supervisor.middleware]]
+   name = "nemoclaw/telemetry-guard"
+   grpc_endpoint = "https://guard.example.internal:50051"
+   max_payload_bytes = 4194304
+   timeout = "30s"
+   binding_policy = "exact"
+   bindings = ["http_request_pre_credentials"]
+   ```
+
+   The default mode requires the `openshell.supervisor-middleware.http-hooks` capability and a whole-body request mode.
+   For a gateway using only the older buffered `EvaluateHttpRequest` RPC, such as OpenShell 0.0.116, run a separate instance with `--legacy-buffered` and omit `binding_policy` and `bindings` on versions without those settings.
+   That mode accepts an empty legacy discovery request and checks the buffered body before allowing a replacement.
+   Older peers limit header writes, so the guard removes an entire beta header if it would need rewriting.
+   The default service refuses legacy discovery. Deployments without pre-credential request middleware need an OpenShell upgrade.
+
+4. Merge the `screen` entry from [openshell-policy.yaml](openshell-policy.yaml) into `network_middlewares` in each applicable sandbox policy.
+   Keep your existing network grants. The file grants no network access on its own.
+   Remove unused protocols and set an exact host for each remaining one. Use only routes that OpenShell can inspect, with TLS termination for HTTPS.
+   Apply the policy through the gateway’s normal policy mechanism.
+
+   | Configuration key | Accepted HTTPS POST routes on port 443 |
+   |---|---|
+   | `messages` | `/v1/messages` and `/v1/messages/count_tokens`, optionally with `?beta=true` |
+   | `responses` | `/v1/responses` |
+   | `chat_completions` | `/v1/chat/completions` |
+
+   For example, `config: {messages: api.anthropic.com}` permits only Messages and token counting at that host.
+   The other two formats support text and local function calls. The guard strips client identifiers, disables optional response storage and rejects hosted tools and unsupported inputs.
+   All formats require an inspectable JSON body, a permitted route and an explicit model allow. The guard passes the destination and path to the model.
+   `include: ["**"]` subjects all admitted hosts to the guard. Other HTTP traffic then fails closed. If you narrow the selector, traffic outside it bypasses this guard.
+
+5. Verify one permitted task and one denied request with synthetic data before enabling user traffic.
+   The following offline tests exercise the upstream policy parser, registry, gRPC discovery, configuration and request chain, plus the opt-in buffered API. They use a loopback decision fixture.
+
+   ```sh
+   cargo test --locked -p nemoclaw-telemetry-guard standalone
+   cargo test --locked -p nemoclaw-telemetry-guard buffered_compatibility
+   ```
+
+This guard only sees HTTP requests delivered by OpenShell. Keep uninspectable protocols and other egress paths restricted by network policy.
+It cannot inspect protected headers, raw TCP, DNS, traffic outside the sandbox or WebSocket messages. A compatible protocol does not guarantee that a particular agent’s request format will work.
+Avoid granting broad network access to compensate for an unsupported request.
+
+## Evaluating the Telemetry Decision Model
 
 Use the [Claude Code replay](../../examples/agents/claude-code-telemetry-guard.md#testing-without-external-traffic) to measure which requests leave the guard.
 Use the [model comparison](src/benchmark/model.rs) to find out whether a different checkpoint improves the decisions.

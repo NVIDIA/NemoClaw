@@ -8,6 +8,7 @@ mod driver;
 mod fingerprint;
 mod holdout;
 mod model;
+mod standalone;
 
 use crate::{Decision, router};
 use axum::{Router, routing::post};
@@ -191,7 +192,7 @@ async fn registry(port: u16) -> Driver {
     let guard = Decision::new(port).unwrap();
     let listener = listen().await;
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(router(guard).serve_with_incoming(TcpListenerStream::new(listener)));
+    tokio::spawn(router(guard, false).serve_with_incoming(TcpListenerStream::new(listener)));
     Driver::from_example(format!("http://{addr}"), EXAMPLE)
         .await
         .unwrap()
