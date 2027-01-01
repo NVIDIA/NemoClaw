@@ -18,7 +18,10 @@ pub mod receipt;
 pub mod storage;
 
 use crate::{Error, ObservationError, config::ManagedGateway};
-use kube::config::{KubeConfigOptions, Kubeconfig, KubeconfigError};
+use kube::{
+    client::AuthError,
+    config::{KubeConfigOptions, Kubeconfig, KubeconfigError},
+};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -378,5 +381,24 @@ pub fn server(target: &ClusterTarget) -> Result<String, ObservationError> {
 /// covers every other caller.
 pub fn client(config: kube::Config) -> Result<kube::Client, ObservationError> {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    kube::Client::try_from(config).map_err(|_| ObservationError::Transport)
+    kube::Client::try_from(config).map_err(|error| match error {
+        // Building a client obtains its credential, before anything contacts
+        // the cluster. kube's own errors can hold a plugin's command and
+        // output, so only fixed text leaves here.
+        kube::Error::Auth(error) => match error {
+            AuthError::AuthExecStart(_) | AuthError::MissingCommand => {
+                ObservationError::Backend("cannot run the kubeconfig's credential plugin")
+            }
+            AuthError::AuthExecRun { .. } => {
+                ObservationError::Backend("the kubeconfig's credential plugin failed")
+            }
+            AuthError::AuthExecParse(_) | AuthError::ExecPluginFailed => ObservationError::Backend(
+                "the kubeconfig's credential plugin returned no valid credential",
+            ),
+            _ => ObservationError::Authentication,
+        },
+        // A client certificate or key file that can't be read or decoded.
+        kube::Error::InferKubeconfig(_) => ObservationError::Authentication,
+        _ => ObservationError::Transport,
+    })
 }
