@@ -145,6 +145,87 @@ async fn an_unusable_kubeconfig_file_is_reported_without_its_path_or_contents() 
     }
 }
 
+/// An exec credential plugin runs before anything contacts the cluster, so its
+/// failure doesn't read as a transport failure, and the error holds nothing the
+/// plugin printed.
+#[tokio::test]
+async fn a_failing_exec_plugin_is_reported_without_its_output() {
+    let failed = "the kubeconfig's credential plugin failed";
+    let unusable = "the kubeconfig's credential plugin returned no valid credential";
+    for (script, expected) in [
+        (
+            "echo secret-sentinel; echo secret-sentinel >&2; exit 1",
+            failed,
+        ),
+        ("echo secret-sentinel", unusable),
+        (
+            r#"echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential"}'"#,
+            unusable,
+        ),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let kubeconfig = kubeconfig(directory.path(), "http://127.0.0.1:9");
+        std::fs::write(directory.path().join("credential-plugin"), script).unwrap();
+        assert_eq!(connection_error(kubeconfig).await, expected, "{script}");
+    }
+}
+
+/// A plugin that isn't installed, or isn't on the `PATH` this process has, is
+/// told apart from one that ran and failed.
+#[tokio::test]
+async fn an_exec_plugin_that_cannot_start_is_reported_without_its_command() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = kubeconfig(directory.path(), "http://127.0.0.1:9");
+    let missing = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("command: /bin/sh", "command: missing-secret-sentinel");
+    std::fs::write(&path, missing).unwrap();
+    assert_eq!(
+        connection_error(path).await,
+        "cannot run the kubeconfig's credential plugin"
+    );
+}
+
+/// A token file or client certificate that can't be read is a credential
+/// failure too.
+#[tokio::test]
+async fn an_unreadable_credential_file_is_an_authentication_failure() {
+    for user in [
+        "tokenFile: /missing/token",
+        "client-certificate: /missing/cert\n    client-key: /missing/key",
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("kubeconfig");
+        std::fs::write(
+            &path,
+            format!(
+                "apiVersion: v1\nkind: Config\n\
+                 clusters:\n- name: selected\n  cluster:\n    server: http://127.0.0.1:9\n\
+                 users:\n- name: file\n  user:\n    {user}\n\
+                 contexts:\n- name: selected\n  context:\n    cluster: selected\n    user: file\n"
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            connection_error(path).await,
+            "observation authentication failed",
+            "{user}"
+        );
+    }
+}
+
+/// The message of the error that connecting to the `selected` context gives.
+async fn connection_error(kubeconfig: std::path::PathBuf) -> String {
+    connect(&ClusterTarget {
+        kubeconfig,
+        context: "selected".into(),
+    })
+    .await
+    .err()
+    .expect("connecting without a credential fails")
+    .to_string()
+}
+
 #[tokio::test]
 async fn dropping_the_forwarder_closes_an_established_stream() {
     use nemoclaw_sdk::kubernetes::connection::forward;
