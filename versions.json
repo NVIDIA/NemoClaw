@@ -551,6 +551,30 @@
       "pi-LICENSE": {
         "url": "https://raw.githubusercontent.com/earendil-works/pi/d78dc83d633229d12f8b79631384c4c2717c399f/LICENSE",
         "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48"
+      },
+      "nemo-relay-0.11.0-source.tar.gz": {
+        "url": "https://codeload.github.com/NVIDIA/NeMo-Relay/tar.gz/7018fefc1b3d4ea4274cb9fbcf913b4e78241123",
+        "sha256": "5116bb8a43615272f69c94e36ff705390530ab05bc7f6cc56722fb79e9f626a6"
+      },
+      "nemo-relay-0.11.3-source.tar.gz": {
+        "url": "https://codeload.github.com/NVIDIA/NeMo-Relay/tar.gz/2811816612ac7a784182423ced2ff8950f96af32",
+        "sha256": "8150e890f4b2c50820c38a985f71f4a7157f6e0e4214fcd85f3a36901746c3d8"
+      },
+      "nemo-relay-openclaw-0.11.3.tgz": {
+        "url": "https://registry.npmjs.org/nemo-relay-openclaw/-/nemo-relay-openclaw-0.11.3.tgz",
+        "sha256": "81547125f159190b45fb95f65221d5c2a965d11115b9e41f71b443970a10349c"
+      },
+      "nemo-relay-node-0.11.3.tgz": {
+        "url": "https://registry.npmjs.org/nemo-relay-node/-/nemo-relay-node-0.11.3.tgz",
+        "sha256": "856d49a0868890c5f4742146c25b9e63d7e733b42a584165b4a8b246d0ccee31"
+      },
+      "nemo-relay-node-linux-x64-gnu-0.11.3.tgz": {
+        "url": "https://registry.npmjs.org/nemo-relay-node-linux-x64-gnu/-/nemo-relay-node-linux-x64-gnu-0.11.3.tgz",
+        "sha256": "a6b78a86ca3ba534a3cece0fe1fc1f7e240486e97e803fc9597ea6c30a828589"
+      },
+      "nemo-relay-node-linux-arm64-gnu-0.11.3.tgz": {
+        "url": "https://registry.npmjs.org/nemo-relay-node-linux-arm64-gnu/-/nemo-relay-node-linux-arm64-gnu-0.11.3.tgz",
+        "sha256": "468c6c64463261eb42bab39dda4f863889535cb20fd4875059cfc631e095333c"
       }
     },
     "ollama": {

@@ -17,7 +17,7 @@ variable "AGENT_PLATFORM" {
 
 variable "HARNESSES" {
   default = {
-    deepagents     = { stage = "deepagents", adapter = "deepagents", adapter_id = "nvidia.fabric.langchain.deepagents", extra = "deepagents" }
+    deepagents     = { stage = "deepagents", adapter = "deepagents", adapter_id = "nvidia.fabric.langchain.deepagents", extra = "deepagents relay" }
     claude         = { stage = "generic", adapter = "claude", adapter_id = "nvidia.fabric.claude", extra = "claude" }
     codex          = { stage = "codex", adapter = "codex", adapter_id = "nvidia.fabric.codex", extra = "codex" }
     mini-swe-agent = { stage = "mini-swe-agent", adapter = "mini-swe-agent", adapter_id = "nvidia.fabric.mini-swe-agent", extra = "mini-swe-agent" }

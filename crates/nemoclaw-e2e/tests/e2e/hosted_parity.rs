@@ -93,15 +93,20 @@ fn authored_document(raw: &[u8], current: &[u8]) -> Document {
             }
         }
     }
-    // The v1 Hermes image's adapter reads Fabric's relay plugins, so an
-    // explicit filesystem policy must also grant that directory read access.
-    if sandbox["harness"]["kind"] == "nvidia.fabric.hermes"
+    // The v1 Hermes and OpenClaw images' adapters read bundled Relay plugins,
+    // so an explicit filesystem policy must also grant that directory read access.
+    let relay_plugin_dir = match sandbox["harness"]["kind"].as_str() {
+        Some("nvidia.fabric.hermes") => Some("/opt/nemo-relay/plugins/switchyard"),
+        Some("nvidia.fabric.openclaw") => Some("/opt/nemo-relay/plugins/openclaw"),
+        _ => None,
+    };
+    if let Some(plugin_dir) = relay_plugin_dir
         && let Some(read_only) = sandbox
             .get_mut("network")
             .and_then(|network| network.pointer_mut("/policy/explicit/filesystem_policy/read_only"))
             .and_then(|paths| paths.as_array_mut())
     {
-        read_only.push(json!("/opt/nemo-relay/plugins/switchyard"));
+        read_only.push(json!(plugin_dir));
     }
     // The export records no image; the live case names the image template CI binds.
     if !sandbox.contains_key("image") {

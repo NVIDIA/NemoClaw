@@ -351,6 +351,7 @@ resource "openshell_sandbox" "agent" {
         include_workdir = true
         read_only = concat(
           ["/usr", "/opt/fabric", "/opt/nemoclaw", "/app"],
+          each.key == "openclaw" ? ["/opt/nemo-relay/plugins/openclaw"] : [],
           each.key == "hermes" ? ["/opt/hermes", "/opt/nemo-relay/plugins/switchyard", "/etc/ssl/certs/ca-certificates.crt"] : [],
         )
         # Hermes's browser chat opens pseudo-terminals in /dev/pts.

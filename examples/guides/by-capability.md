@@ -52,6 +52,10 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 - [multi-tenancy/deployment.yaml](../platforms/kubernetes/multi-tenancy/deployment.yaml)
 
+## Observability and Relay Tracing
+
+- [relay.yaml](../features/relay.yaml)
+
 ## Policies and Multiple Sandboxes
 
 - [explicit-policy.yaml](../features/explicit-policy.yaml)

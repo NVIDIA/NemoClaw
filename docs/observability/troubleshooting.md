@@ -330,8 +330,24 @@ Do not replay an uncertain native invocation merely to reproduce a log entry.
 
 ## Traces and Web Search
 
-[Hermes Relay tracing](../agents-inference/agents.md#hermes-relay-tracing) and [web search](../agents-inference/agents.md#web-search) have their own configuration and verification limits.
+[OpenClaw Tracing](../agents-inference/agents.md#openclaw-tracing), [Pi and Deep Agents Relay Tracing](../agents-inference/agents.md#pi-and-deep-agents-relay-tracing), [Hermes Relay tracing](../agents-inference/agents.md#hermes-relay-tracing), and [web search](../agents-inference/agents.md#web-search) have their own configuration and verification limits.
 Configuration readiness does not prove collector delivery, a valid Brave credential, or available quota.
+
+### Inspecting Agent Activity with Relay
+
+Inspect a running agent's activity without stopping it by using live outputs:
+
+- **Live OTLP traces:** Completed model and tool spans (`chat <model>`, `execute_tool`, `pi-turn`) export while the agent runs. With the default batch interval in `opentelemetry_sdk` 0.33.1, the first scheduled export fires at twice `scheduled_delay` (about 10 seconds), then every 5 seconds; set `scheduled_delay_millis` (for example `500` or `1000`) on `relay.observability.opentelemetry.endpoints[]` for faster live visibility. Long-lived root session spans (`pi`, `openclaw.session`) export when the runtime stops.
+- **Live ATOF events:** The ATOF file sink (`/sandbox/artifacts/relay/runtime-<id>/events.jsonl`) flushes each event immediately. Read it from a running sandbox without restarting the agent:
+
+  ```sh
+  openshell sandbox exec -n SANDBOX --no-tty -- sh -c 'tail -n 50 /sandbox/artifacts/relay/runtime-*/events.jsonl'
+  ```
+
+  An ATOF `stream` sink with `transport: http_post` also delivers events during each turn.
+- **Finalized ATIF trajectories:** Deep Agents writes per-turn ATIF files during the run. Pi and OpenClaw write ATIF only when the runtime stops, and OpenClaw writes no ATIF if a background process outlives the turn ([NeMo-Fabric#832](https://github.com/NVIDIA/NeMo-Fabric/issues/832)). Do not stop an agent solely to inspect activity.
+- **Network policy decisions:** OpenShell owns allow and deny records. Inspect them with `openshell logs SANDBOX --source sandbox` rather than inferring policy decisions from missing Relay spans.
+- **Collector outages:** An unreachable OTLP collector does not fail agent invocations, so missing traces at the collector do not by themselves distinguish a collector or egress failure from zero agent activity.
 
 These pages do not cover troubleshooting a production collector.
 Testing hosted search live is tracked in [#12641](https://github.com/NVIDIA/NemoClaw/issues/12641).

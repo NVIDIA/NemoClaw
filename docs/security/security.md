@@ -138,17 +138,17 @@ Do not reuse gateway mTLS settings as a trust configuration for any other layer.
 ## Retained Data and Telemetry
 
 Read [state and retention](../build-deploy/state.md) before deleting a deployment or disposing of its storage.
-For tracing, review [Hermes Relay tracing](../agents-inference/agents.md#hermes-relay-tracing) and, for any collector, its operator's data access and retention policy.
+For tracing, review [OpenClaw Tracing](../agents-inference/agents.md#openclaw-tracing), [Pi and Deep Agents Relay Tracing](../agents-inference/agents.md#pi-and-deep-agents-relay-tracing), [Hermes Relay tracing](../agents-inference/agents.md#hermes-relay-tracing), and, for any collector, its operator's data access and retention policy.
 Before enabling export, identify who can read the collector's stored data and how long it is retained.
-The current integration selects an existing collector.
+The current integration selects an existing collector through an explicit OpenShell grant or integration.
 It does not provision or manage that retention policy.
-Experimental [Hermes Relay tracing](../agents-inference/agents.md#hermes-relay-tracing) instead writes local sandbox artifacts without adding a collector or egress rule.
-Its full-payload setting is disabled, but trace contents still need privacy review before sharing.
+Local-artifact Relay configurations instead write files under `/sandbox/artifacts/relay` without adding a collector or egress rule.
+`enable_full_payloads` is disabled by default, but trace contents still need privacy review before sharing.
 Deleting the sandbox deletes those files.
 
 Traces can contain prompts, model output, tool calls and their arguments, and file contents, so treat them like agent data:
 
-- **Local traces:** Hermes Relay writes them into the sandbox. Destroying or replacing the sandbox deletes them, unless they are on a [mounted volume](../build-deploy/state.md#keeping-agent-files-on-mounted-volumes), where the volume's owner controls their retention.
+- **Local traces:** Relay writes them into the sandbox. Destroying or replacing the sandbox deletes them, unless they are on a [mounted volume](../build-deploy/state.md#keeping-agent-files-on-mounted-volumes), where the volume's owner controls their retention.
 - **Collectors:** retention and access are the collector operator's policy. NemoClaw does not configure them.
 - **Before sharing a trace:** review it for credentials, personal data, and confidential files. Keep the full-payload setting disabled unless you need it.
 
