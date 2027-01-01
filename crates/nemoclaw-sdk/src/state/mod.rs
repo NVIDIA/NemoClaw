@@ -456,7 +456,14 @@ impl Store {
         }
         builder
             .create(directory)
-            .map_err(|_| Error::State("cannot create deployment state directory"))?;
+            .map_err(|error| Error::StateUnusable {
+                action: "cannot create deployment state directory",
+                cause: if directory.exists() && !directory.is_dir() {
+                    "the path is a file, not a directory".into()
+                } else {
+                    error.to_string()
+                },
+            })?;
         let mut options = OpenOptions::new();
         options.create(true).truncate(false).read(true).write(true);
         #[cfg(unix)]
@@ -464,9 +471,11 @@ impl Store {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let lock = options
-            .open(directory.join("deployment.lock"))
-            .map_err(|_| Error::State("cannot open deployment lock"))?;
+        let path = directory.join("deployment.lock");
+        let lock = options.open(&path).map_err(|error| Error::StateUnusable {
+            action: "cannot open deployment lock",
+            cause: format!("{}: {error}", path.display()),
+        })?;
         lock.try_lock().map_err(|_| {
             Error::Conflict("another operation holds the deployment lock or locking failed")
         })?;
