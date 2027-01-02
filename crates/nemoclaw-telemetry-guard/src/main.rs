@@ -8,6 +8,8 @@ mod approval;
 mod benchmark;
 mod decision;
 mod hook;
+#[cfg(unix)]
+mod observer;
 mod policy;
 
 use clap::Parser;
@@ -54,6 +56,10 @@ struct Args {
     #[cfg(unix)]
     #[arg(long, value_name = "PATH")]
     approval_socket: Option<std::path::PathBuf>,
+    /// Read one trusted task plan from stdin and inspect matching provider replies.
+    #[cfg(unix)]
+    #[arg(long, conflicts_with_all = ["legacy_buffered", "approval_socket"])]
+    observe_provider: bool,
 }
 
 #[tokio::main]
@@ -71,6 +77,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("--approval-socket requires an absolute path".into());
         }
         guard.approval_socket = args.approval_socket;
+        if args.observe_provider {
+            guard.observer = Some(observer::Observer::read_plan(std::io::stdin().lock())?);
+        }
         guard
     };
     router(guard, args.legacy_buffered)
@@ -123,15 +132,29 @@ impl SupervisorMiddleware for Service {
             validate_gateway_metadata(family, NAME, Some(&extension), gateway)
                 .map_err(|_| Status::failed_precondition("incompatible OpenShell middleware"))?;
         }
+        let bindings = vec![MiddlewareBinding {
+            operation: SupervisorMiddlewareOperation::HttpRequest as i32,
+            phase: SupervisorMiddlewarePhase::PreCredentials as i32,
+            max_payload_bytes: LIMIT,
+            ..Default::default()
+        }];
+        #[cfg(unix)]
+        let bindings = if self.guard.observer.is_some() {
+            let mut both = bindings;
+            both.push(MiddlewareBinding {
+                operation: SupervisorMiddlewareOperation::HttpResponse as i32,
+                phase: SupervisorMiddlewarePhase::PreReturn as i32,
+                max_payload_bytes: LIMIT,
+                ..Default::default()
+            });
+            both
+        } else {
+            bindings
+        };
         Ok(Response::new(MiddlewareManifest {
             name: NAME.into(),
             service_version: env!("CARGO_PKG_VERSION").into(),
-            bindings: vec![MiddlewareBinding {
-                operation: SupervisorMiddlewareOperation::HttpRequest as i32,
-                phase: SupervisorMiddlewarePhase::PreCredentials as i32,
-                max_payload_bytes: LIMIT,
-                ..Default::default()
-            }],
+            bindings,
             extension: Some(extension),
             ..Default::default()
         }))
@@ -190,8 +213,15 @@ impl HttpHooks for Decision {
 
     async fn evaluate_http_response_hook(
         &self,
-        _: Request<Streaming<HttpResponseHookEvent>>,
+        _request: Request<Streaming<HttpResponseHookEvent>>,
     ) -> Result<Response<HttpResponseHookResultStream>, Status> {
+        #[cfg(unix)]
+        if let Some(observer) = &self.observer {
+            return observer
+                .inspect(_request.into_inner())
+                .await
+                .map(Response::new);
+        }
         Err(Status::unimplemented("HTTP requests only"))
     }
 }

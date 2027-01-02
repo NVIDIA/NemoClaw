@@ -183,7 +183,7 @@ Every request still requires model approval and a new socket challenge.
 **Prerequisites.** Keep the socket, reviewer, control pipes and approved data outside the agent's reach.
 Use a fresh private directory and one reviewer per task, sandbox and authenticated gateway.
 The pre-credential hook does not supply provider responses.
-For follow-ups, you need an independent controller that can observe calls before returning them to the agent.
+For follow-ups, use an independent controller or [observe provider replies in OpenShell](#observing-provider-replies-in-openshell).
 If you cannot independently verify the calls or specify the results in advance, use manual review.
 Do not read a file from an agent-writable location to determine whether its contents are authorized.
 
@@ -239,7 +239,61 @@ Claude Code can move the ephemeral cache marker to the latest result. Parallel c
 
 Approval is spent before replying, even if the connection fails. It controls disclosure to the provider, not local execution.
 Denying a later request does not undo a local edit. A mistaken grant or compromised observer can still cause disclosure inside the approved scope.
-Run the [task tests](examples/task_review/task/tests.rs) with `cargo test --locked -p nemoclaw-telemetry-guard --example task_review`.
+Run the [task tests](src/tests.rs) with `cargo test --locked -p nemoclaw-telemetry-guard --lib`.
+
+### Observing Provider Replies in OpenShell
+
+On a Unix host with both OpenShell HTTP hooks, `--observe-provider` uses the supervisor's pre-return response hook as the trusted source of tool calls.
+It replaces the separate task reviewer and controller pipe for this task. You still need an independent, operator-approved plan.
+This mode is optional and incompatible with `--legacy-buffered` and `--approval-socket`.
+
+Use a dedicated guard process for one short-lived task on one gateway and sandbox.
+You must know the sandbox ID before starting the guard. Use a protected operator host and an authenticated ingress that binds the verified supervisor identity to that sandbox.
+Any process that can submit arbitrary hook calls can impersonate a provider response.
+Route both directions to the same instance. Keep this guard last on requests and the only response mutator.
+Disable subsequent body and credential rewrites that could change the approved data. Keep `on_error: fail_closed`.
+
+1. Prepare the [task plan](#authorizing-a-bounded-task-once) in a private file outside the sandbox.
+   Use a model ID that the provider returns verbatim. Include the exact initial request and every permitted tool input and result.
+   Do not include call IDs, turn tokens or provider credentials.
+   Supply one JSON object of at most 4 MiB on stdin, then close stdin. The guard reads the plan before listening.
+
+   ```sh
+   cargo build --locked --release -p nemoclaw-telemetry-guard
+   target/release/nemoclaw-telemetry-guard --observe-provider --port 50052 --decision-port 8000 < "$PLAN"
+   ```
+
+2. In the [gateway registration](#using-the-guard-with-openshell), require both bindings.
+   Apply the same exact host policy to the sandbox. Do not share this registration with unrelated tasks.
+
+   ```toml
+   binding_policy = "exact"
+   bindings = ["http_request_pre_credentials", "http_response_pre_return"]
+   ```
+
+3. The guard requires the normal model allow and an exact plan match before releasing a request.
+   It accepts one corresponding HTTP 200 reply with the same supervisor sandbox ID, request ID, target and visible forwarded request headers.
+   It verifies the complete reply and the observed call against the remaining actions before returning any body bytes.
+   A valid call authorizes only the reconstructed next request, with the actual provider call ID and the result from the operator plan.
+   Final text ends the task. A mismatched agent request does not consume the authorized turn.
+
+4. Stop the dedicated process when the task ends. A malformed matching response, a dropped response stream, an expired plan or a spent turn cannot be retried.
+   A missing response leaves the task waiting until expiry. A fresh task requires fresh authorization.
+   Do not automatically replay a plan after a restart.
+
+**Supported responses.** The [observer](src/observer/mod.rs) accepts a narrow subset of Messages, Chat Completions and Responses JSON and finite server-sent events (SSE), plus JSON token counts.
+Use a single text answer or one local tool call per turn. Tool arguments must be JSON objects with unambiguous keys and no fractional or unsafe integers.
+Chat and Responses clients must send the compact arguments and exact history the task reviewer constructs.
+The guard refuses parallel calls, mixed tool and text output, unsupported reasoning blocks, uninspectable bodies, trailers and replies over 4 MiB.
+The reply must match the requested streaming mode and use UTF-8.
+
+**Latency and side effects.** For SSE the guard uses OpenShell's duplex mode but holds the full response until the stream ends.
+This requires a duplex-capable connection and delays the first visible token. Approved reply bytes are unchanged.
+A response denial cannot undo the provider call. A later request denial cannot undo a local tool's effects.
+For example, Claude Code can add `replace_all: false` to an Edit that omitted that argument. The changed history is denied even if the file was already created.
+Verify file state independently of the CLI exit code.
+
+Run `cargo test --locked -p nemoclaw-telemetry-guard observer::` to check response correlation and parsing without provider credentials.
 
 ## Evaluating the Telemetry Decision Model
 

@@ -42,7 +42,7 @@ fn valid_host(host: &str) -> bool {
         })
 }
 
-fn allowed_target(config: &Struct, target: &HttpRequestTarget) -> bool {
+pub(super) fn allowed_target(config: &Struct, target: &HttpRequestTarget) -> bool {
     let api = match target.path.as_str() {
         "/v1/messages" | "/v1/messages/count_tokens"
             if matches!(target.query.as_str(), "" | "beta=true") =>
@@ -234,6 +234,7 @@ pub async fn inspect(
                 &target,
                 context.as_ref(),
                 &begin.headers,
+                limit,
                 &body.data,
             )
             .await
@@ -256,9 +257,14 @@ async fn reviewed_body(
     target: &HttpRequestTarget,
     context: Option<&openshell_core::proto::RequestContext>,
     visible: &[HttpHeader],
+    limit: u64,
     data: &[u8],
 ) -> Result<Vec<u8>, &'static str> {
     let value = policy::inspect(&target.path, data).ok_or("not_inference")?;
+    let replacement = serde_json::to_vec(&value).map_err(|_| "invalid_json")?;
+    if replacement.len() as u64 > limit {
+        return Err("cannot_inspect");
+    }
     #[cfg(unix)]
     let deadline = tokio::time::Instant::now() + crate::decision::DEADLINE;
     #[cfg(not(unix))]
@@ -279,7 +285,13 @@ async fn reviewed_body(
                     return Err("operator_denied");
                 }
             }
-            serde_json::to_vec(&value).map_err(|_| "invalid_json")
+            #[cfg(unix)]
+            if let Some(observer) = &model.observer
+                && !observer.authorize(context.ok_or("operator_denied")?, target, visible, &value)
+            {
+                return Err("operator_denied");
+            }
+            Ok(replacement)
         }
     }
 }
@@ -334,6 +346,7 @@ pub async fn buffered(model: &Decision, request: HttpRequestEvaluation) -> HttpR
         &inspection.target,
         request.context.as_ref(),
         &visible,
+        inspection.limit,
         &request.body,
     )
     .await

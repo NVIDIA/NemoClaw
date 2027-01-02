@@ -17,6 +17,8 @@ pub struct Decision {
     review_text: bool,
     #[cfg(unix)]
     pub(crate) approval_socket: Option<std::path::PathBuf>,
+    #[cfg(unix)]
+    pub(crate) observer: Option<crate::observer::Observer>,
 }
 
 impl Decision {
@@ -33,6 +35,8 @@ impl Decision {
             review_text: false,
             #[cfg(unix)]
             approval_socket: None,
+            #[cfg(unix)]
+            observer: None,
         })
     }
 

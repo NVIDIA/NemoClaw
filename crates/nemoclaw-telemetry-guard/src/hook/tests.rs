@@ -403,3 +403,38 @@ async fn buffered_compatibility_is_explicit_and_uses_the_same_veto() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_sanitized_replacement_must_fit_before_asking_for_approval() {
+    // Disabling provider storage adds a field to this message.
+    let data = br#"{"model":"fixture","input":"hello"}"#.to_vec();
+    let mut input = candidate();
+    input.config.as_mut().unwrap().fields.insert(
+        "responses".into(),
+        prost_types::Value::from("responses.example.org"),
+    );
+    let target = input.request.as_mut().unwrap().target.as_mut().unwrap();
+    target.host = "responses.example.org".into();
+    target.path = "/v1/responses".into();
+    target.query.clear();
+    input.limits.as_mut().unwrap().max_whole_body_bytes = data.len() as u64;
+    let events = [
+        Event::Preflight(input),
+        Event::Begin(HttpBegin::default()),
+        Event::WholeBody(HttpWholeBody {
+            data,
+            ..Default::default()
+        }),
+    ];
+    let stream =
+        tokio_stream::iter(events.map(|event| Ok(HttpRequestHookEvent { event: Some(event) })));
+    let mut output = inspect(Decision::new(0).unwrap(), stream).await.unwrap();
+    assert!(matches!(
+        output.try_next().await.unwrap().unwrap().result,
+        Some(Reply::PreflightResult(_))
+    ));
+    let Some(Reply::Deny(denied)) = output.try_next().await.unwrap().unwrap().result else {
+        panic!("oversized request approved")
+    };
+    assert_eq!(denied.diagnostics.unwrap().reason_code, "cannot_inspect");
+}

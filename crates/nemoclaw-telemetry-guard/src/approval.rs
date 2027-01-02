@@ -36,6 +36,24 @@ pub async fn check(
     if peer.peer_cred().ok()?.uid() != rustix::process::geteuid().as_raw() {
         return None;
     }
+    let (challenge, request) = envelope(sandbox_id, target, headers, body)?;
+    peer.write_all(&request).await.ok()?;
+    peer.shutdown().await.ok()?;
+    // Require EOF. A valid prefix, a cached answer, or the request itself is not consent.
+    let mut bytes = Vec::new();
+    if peer.take(129).read_to_end(&mut bytes).await.ok()? > 128 {
+        return None;
+    }
+    let Reply::Approve(code) = serde_json::from_slice(&bytes).ok()?;
+    (code == challenge).then_some(())
+}
+
+pub(super) fn envelope(
+    sandbox_id: &str,
+    target: &HttpRequestTarget,
+    headers: &[HttpHeader],
+    body: &serde_json::Value,
+) -> Option<(String, Vec<u8>)> {
     let mut random = [0u8; 16];
     getrandom::fill(&mut random).ok()?;
     let challenge = format!("{:032x}", u128::from_be_bytes(random));
@@ -59,15 +77,5 @@ pub async fn check(
         },
         "headers":headers, "body":body,
     });
-    peer.write_all(&serde_json::to_vec(&request).ok()?)
-        .await
-        .ok()?;
-    peer.shutdown().await.ok()?;
-    // Require EOF. A valid prefix, a cached answer, or the request itself is not consent.
-    let mut bytes = Vec::new();
-    if peer.take(129).read_to_end(&mut bytes).await.ok()? > 128 {
-        return None;
-    }
-    let Reply::Approve(code) = serde_json::from_slice(&bytes).ok()?;
-    (code == challenge).then_some(())
+    Some((challenge, serde_json::to_vec(&request).ok()?))
 }

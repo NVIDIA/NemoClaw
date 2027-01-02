@@ -96,6 +96,12 @@ Run the commands from the repository root. Keep the model and the guard in separ
    It must specify the exact initial request and permitted tool inputs and results, then independently observe each provider call before the agent receives it.
    This example does not install that controller. Use manual review for unexpected results. A later denial cannot undo a local edit.
 
+   With a known sandbox ID, you can instead [observe provider responses in OpenShell](../../crates/nemoclaw-telemetry-guard/README.md#observing-provider-replies-in-openshell).
+   Start a dedicated guard with `--observe-provider` and a private task plan on stdin.
+   Change the gateway registration in your copy of the example to `bindings: [http_request_pre_credentials, http_response_pre_return]`.
+   This mode holds complete replies, including streams, and accepts a single tool call or a text answer per turn.
+   It does not support parallel calls or mixed thinking and tool blocks. The supplied YAML keeps the request-only default.
+
    The guard listens for plaintext gRPC on `127.0.0.1:50052`.
    Keep both services running until after teardown.
 

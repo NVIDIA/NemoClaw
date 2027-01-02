@@ -3,6 +3,8 @@
 
 //! Only the operator and the trusted provider observer can extend the expected request.
 
+#![cfg(unix)]
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -39,7 +41,7 @@ struct Observation {
     input: Value,
 }
 
-pub(super) struct Task {
+pub struct Task {
     expected: Value,
     actions: Vec<Action>,
     ids: HashSet<String>,
@@ -128,7 +130,7 @@ impl Task {
         self.turn.is_some() && self.actions.is_empty()
     }
 
-    fn live(&self) -> bool {
+    pub fn live(&self) -> bool {
         SystemTime::now() < self.expires && Instant::now() < self.deadline
     }
 

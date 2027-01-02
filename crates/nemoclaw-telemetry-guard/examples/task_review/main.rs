@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! One operator-approved task per private socket. Only the trusted controller can write stdin.
-#[cfg(unix)]
-mod task;
 
 #[cfg(unix)]
 use {
+    nemoclaw_telemetry_guard::Task,
     serde_json::Value,
     std::{
         io::{self, BufRead, Read},
@@ -14,7 +13,6 @@ use {
         path::PathBuf,
         time::Duration,
     },
-    task::Task,
     tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::{UnixListener, UnixStream},
