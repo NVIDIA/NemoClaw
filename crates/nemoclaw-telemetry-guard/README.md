@@ -173,6 +173,74 @@ Run the [operator tests](src/benchmark/approval.rs) without a provider or GPU.
 cargo test --locked -p nemoclaw-telemetry-guard benchmark::approval
 ```
 
+### Authorizing a Bounded Task Once
+
+Use the [task reviewer](examples/task_review/main.rs) instead of the terminal reviewer for predictable work.
+The operator approves one initial request and a finite set of allowed tool inputs and results.
+A trusted controller observes each call in the provider response. The reviewer reconstructs the expected conversation without taking instructions from the agent.
+Every request still requires model approval and a new socket challenge.
+
+**Prerequisites.** Keep the socket, reviewer, control pipes and approved data outside the agent's reach.
+Use a fresh private directory and one reviewer per task, sandbox and authenticated gateway.
+The pre-credential hook does not supply provider responses.
+For follow-ups, you need an independent controller that can observe calls before returning them to the agent.
+If you cannot independently verify the calls or specify the results in advance, use manual review.
+Do not read a file from an agent-writable location to determine whether its contents are authorized.
+
+1. Build the reviewer on the trusted Unix host. Start the guard with `--approval-socket` as above, using the new reviewer's absolute socket path.
+   Keep stdin and stdout connected only to the trusted controller. Never forward them to the sandbox or logs.
+
+   ```sh
+   cargo build --locked -p nemoclaw-telemetry-guard --bins --example task_review
+   target/debug/examples/task_review "$review_dir/task.sock"
+   ```
+
+2. The controller writes one newline-terminated JSON object on stdin, then waits for `ready`.
+   Supply the exact sanitized first request, the real sandbox ID, and an absolute expiry in Unix seconds within the next 15 minutes.
+   The following illustrative plan permits one read. Replace the example ID and expiry and send the object on one line.
+
+   ```json
+   {
+     "expires_at": 1800000000,
+     "sandbox_id": "example-id",
+     "target": {"scheme":"https","host":"api.anthropic.com","port":443,"method":"POST","path":"/v1/messages","query":""},
+     "headers": [{"name":"content-type","value":"application/json"}],
+     "body": {
+       "model": "claude-sonnet-4-6",
+       "messages": [{"role":"user","content":"Check the approved status."}],
+       "tools": [{"name":"Read","input_schema":{"type":"object","properties":{"file_path":{"type":"string"}}}}],
+       "max_tokens": 128
+     },
+     "actions": [{"name":"Read","input":{"file_path":"status.txt"},"result":"ready"}]
+   }
+   ```
+
+3. After approving a turn with remaining actions, the reviewer writes `observe TOKEN` to stdout.
+   Associate this private token with the response to that exact turn.
+   For a single observed call, send the token, provider call ID, tool name and exact arguments as one JSON line.
+   Use the format the client will send, including any verified client defaults.
+   Wait for `armed` before releasing the call to the agent.
+
+   ```json
+   {"turn":"<TOKEN>","id":"toolu_example","name":"Read","input":{"file_path":"status.txt"}}
+   ```
+
+4. Only the reconstructed request can pass. The result comes from the plan, never from the observation.
+   Changed history, extra text, new IDs, modified arguments and retries of a spent turn fail closed.
+   A mismatch from the agent leaves the expected turn available. An invalid observation stops the reviewer.
+   Stop the reviewer when the task ends, including early completion, and remove the stale socket from the private directory.
+   Never automatically restart it with the same plan.
+
+Each action is usable once, in any observed order. Use at most 32 distinct tool and input combinations.
+Each control line is limited to 4 MiB including its newline. Use `"actions":[]` for a single request, including token counts.
+A multi-turn task starts with one text user message. The reviewer supports individual Messages tool calls and text results, Chat Completions function calls and tool messages, and Responses function calls and outputs with array input.
+OpenAI requests must match the guard's `store: false` setting. Tool arguments in those transcripts use compact JSON.
+Claude Code can move the ephemeral cache marker to the latest result. Parallel calls, unsolicited assistant text and unplanned tool outputs need separate review.
+
+Approval is spent before replying, even if the connection fails. It controls disclosure to the provider, not local execution.
+Denying a later request does not undo a local edit. A mistaken grant or compromised observer can still cause disclosure inside the approved scope.
+Run the [task tests](examples/task_review/task/tests.rs) with `cargo test --locked -p nemoclaw-telemetry-guard --example task_review`.
+
 ## Evaluating the Telemetry Decision Model
 
 Use the [Claude Code replay](../../examples/agents/claude-code-telemetry-guard.md#testing-without-external-traffic) to measure which requests leave the guard.

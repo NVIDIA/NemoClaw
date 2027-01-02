@@ -92,6 +92,10 @@ Run the commands from the repository root. Keep the model and the guard in separ
    A missing, invalid or late approval blocks the request. Review shares the model's 25-second deadline.
    Only enable this option when OpenShell supplies a trusted sandbox ID and the agent cannot access the reviewer.
 
+   For a predictable workflow, a trusted controller can [authorize a bounded task once](../../crates/nemoclaw-telemetry-guard/README.md#authorizing-a-bounded-task-once).
+   It must specify the exact initial request and permitted tool inputs and results, then independently observe each provider call before the agent receives it.
+   This example does not install that controller. Use manual review for unexpected results. A later denial cannot undo a local edit.
+
    The guard listens for plaintext gRPC on `127.0.0.1:50052`.
    Keep both services running until after teardown.
 
