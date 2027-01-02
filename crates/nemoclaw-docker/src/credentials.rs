@@ -242,7 +242,10 @@ mod reader {
                 Source::OllamaProxy { .. } => read_proxy_key(&engine, &id).await,
             }
         };
-        work.await.map_err(|_| ObservationError::Authentication)
+        // Keep the failure kind: authentication problems arrive as
+        // ObservationError from the engine, while transport and state
+        // failures must not read as bad credentials.
+        work.await.map_err(Error::into_observation)
     }
     pub async fn read_service_key(engine: &Engine, id: &str) -> Result<String, Error> {
         read_key_at(engine, id, "/credentials/inference-key").await
@@ -367,6 +370,62 @@ mod reader {
                 json!("302ff5e1-088d-42ce-959f-4ff4c3570c13");
             container.lock().unwrap()["Mounts"][0]["Name"] = json!("other-data");
             assert!(container_id(&source, &engine).await.is_err());
+        }
+
+        #[tokio::test]
+        async fn resolve_reports_an_ownership_violation_as_binding_mismatch() {
+            let name = "nc-0123456789abcdef-ollama-proxy-fixture";
+            let volume_name = format!("{name}-auth");
+            let owner = "302ff5e1-088d-42ce-959f-4ff4c3570c13";
+            let generation = "b".repeat(32);
+            let volume = json!({"Name":volume_name,"Driver":"local","Scope":"local","Options":{},"Mountpoint":"/var/lib/docker/volumes/auth/_data","CreatedAt":"created","Labels":{crate::OWNER_LABEL:"foreign",crate::GENERATION_LABEL:generation}});
+            let container = json!({"Id":"new-provider-id","Name":format!("/{name}"),"Mounts":[{"Type":"volume","Name":volume_name,"Destination":"/data"}]});
+            let fixture = Fixture::engine(move |request| {
+                let response = if request.path == "/info" {
+                    json!({"ID":"daemon"})
+                } else if request.path.starts_with("/volumes/") {
+                    volume.clone()
+                } else {
+                    assert!(request.path.starts_with("/containers/"));
+                    container.clone()
+                };
+                Some((200, serde_json::to_vec(&response).unwrap()))
+            })
+            .await;
+            let source = Source::OllamaProxy {
+                storage: crate::Storage {
+                    name: volume_name,
+                    owner: owner.into(),
+                    generation,
+                    engine: fixture.endpoint.clone(),
+                },
+                container: name.into(),
+                endpoint: "http://127.0.0.1:11435/v1".into(),
+            };
+            let error = resolve(&source).await.unwrap_err();
+            assert!(
+                matches!(error, ObservationError::BindingMismatch),
+                "ownership violation reported as {error:?}"
+            );
+        }
+
+        #[tokio::test]
+        async fn resolve_reports_an_unreachable_engine_as_not_authentication() {
+            let source = Source::OllamaProxy {
+                storage: crate::Storage {
+                    name: "nc-0123456789abcdef-ollama-proxy-fixture-auth".into(),
+                    owner: "302ff5e1-088d-42ce-959f-4ff4c3570c13".into(),
+                    generation: "b".repeat(32),
+                    engine: "http://127.0.0.1:1".into(),
+                },
+                container: "nc-0123456789abcdef-ollama-proxy-fixture".into(),
+                endpoint: "http://127.0.0.1:11435/v1".into(),
+            };
+            let error = resolve(&source).await.unwrap_err();
+            assert!(
+                !matches!(error, ObservationError::Authentication),
+                "unreachable engine reported as {error:?}"
+            );
         }
     }
 }
