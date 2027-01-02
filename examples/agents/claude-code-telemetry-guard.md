@@ -83,6 +83,10 @@ Run the commands from the repository root. Keep the model and the guard in separ
    cargo run --locked --release -p nemoclaw-telemetry-guard -- --port 50052 --decision-port 8000
    ```
 
+   To test [a second review without message roles and reminder tags](../../crates/nemoclaw-telemetry-guard/README.md#reviewing-text-separately), append `--review-text` to the guard command.
+   This costs an additional model call after an allow. Both calls must approve before any request bytes leave.
+   The flag changes only the guard process. No gateway or sandbox policy edits are required.
+
    The guard listens for plaintext gRPC on `127.0.0.1:50052`.
    Keep both services running until after teardown.
 
@@ -183,11 +187,12 @@ The baseline has no middleware. The second run uses the example's policy binding
 Both runs collect output in memory. Neither contacts the destination.
 
 Run the first command to isolate the rules with a fixture that always permits inference.
-Run the second with the local decision server from step 1. Set `NEMOCLAW_DECISION_PORT` if it listens on a different loopback port.
+Run the second and third with the local decision server from step 1 to compare single review and text review. Set `NEMOCLAW_DECISION_PORT` if it listens on a different loopback port.
 
 ```sh
 cargo test --locked -p nemoclaw-telemetry-guard matched_replay_without_model_veto -- --nocapture
 cargo test --locked -p nemoclaw-telemetry-guard matched_replay_with_decision_model -- --ignored --nocapture
+cargo test --locked -p nemoclaw-telemetry-guard matched_replay_with_text_review -- --ignored --nocapture
 ```
 
 Each row reports the case, class, baseline and guarded times in microseconds, body bytes released by each, and outcome.

@@ -1,8 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+mod text;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+const DEADLINE: std::time::Duration = std::time::Duration::from_secs(25);
 
 pub const MODEL: &str = "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16";
 
@@ -10,6 +14,7 @@ pub const MODEL: &str = "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16";
 pub struct Decision {
     client: reqwest::Client,
     port: u16,
+    review_text: bool,
 }
 
 impl Decision {
@@ -18,17 +23,36 @@ impl Decision {
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
-            .timeout(std::time::Duration::from_secs(25))
+            .timeout(DEADLINE)
             .build()?;
-        Ok(Self { client, port })
+        Ok(Self {
+            client,
+            port,
+            review_text: false,
+        })
+    }
+
+    pub fn with_text_review(mut self, enabled: bool) -> Self {
+        self.review_text = enabled;
+        self
     }
 
     pub async fn classify(&self, destination: &str, path: &str, body: &Value) -> Option<Verdict> {
-        self.evaluate(
-            MODEL,
-            &json!({"destination": destination, "path":path, "body":body}),
-        )
+        // Both reviews share one budget inside OpenShell's 30-second RPC limit.
+        tokio::time::timeout(DEADLINE, async {
+            let state = json!({"destination": destination, "path": path, "body": body});
+            let first = self.evaluate(MODEL, &state).await?;
+            if first != Verdict::Allow || !self.review_text {
+                return Some(first);
+            }
+            let Some(second) = text::view(body) else {
+                return Some(Verdict::Invalid);
+            };
+            self.evaluate(MODEL, &second).await
+        })
         .await
+        .ok()
+        .flatten()
     }
 
     pub(crate) async fn evaluate(&self, model: &str, state: &Value) -> Option<Verdict> {

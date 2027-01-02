@@ -9,6 +9,7 @@ mod fingerprint;
 mod holdout;
 mod model;
 mod standalone;
+mod text_review;
 
 use crate::{Decision, router};
 use axum::{Router, routing::post};
@@ -188,8 +189,8 @@ async fn listen() -> TcpListener {
     TcpListener::bind("127.0.0.1:0").await.unwrap()
 }
 
-async fn registry(port: u16) -> Driver {
-    let guard = Decision::new(port).unwrap();
+async fn registry(port: u16, review_text: bool) -> Driver {
+    let guard = Decision::new(port).unwrap().with_text_review(review_text);
     let listener = listen().await;
     let addr = listener.local_addr().unwrap();
     tokio::spawn(router(guard, false).serve_with_incoming(TcpListenerStream::new(listener)));
@@ -297,7 +298,7 @@ async fn permissive_model() -> Driver {
         }}}).to_string()
     }));
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    registry(port).await
+    registry(port, false).await
 }
 
 #[tokio::test]
@@ -305,12 +306,22 @@ async fn matched_replay_without_model_veto() {
     measure(&permissive_model().await, false).await;
 }
 
-#[tokio::test]
-#[ignore = "requires a trusted local Nemotron Decision server"]
-async fn matched_replay_with_decision_model() {
+async fn live_replay(review_text: bool) {
     let port = std::env::var("NEMOCLAW_DECISION_PORT")
         .unwrap_or_else(|_| "8000".into())
         .parse::<u16>()
         .unwrap();
-    measure(&registry(port).await, true).await;
+    measure(&registry(port, review_text).await, true).await;
+}
+
+#[tokio::test]
+#[ignore = "requires a trusted local Nemotron Decision server"]
+async fn matched_replay_with_decision_model() {
+    live_replay(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires a trusted local Nemotron Decision server"]
+async fn matched_replay_with_text_review() {
+    live_replay(true).await;
 }

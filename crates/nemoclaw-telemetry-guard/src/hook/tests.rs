@@ -334,12 +334,16 @@ async fn buffered_compatibility_is_explicit_and_uses_the_same_veto() {
         supervisor_middleware_client::SupervisorMiddlewareClient,
     };
     let model = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let guard = Decision::new(model.local_addr().unwrap().port()).unwrap();
+    let guard = Decision::new(model.local_addr().unwrap().port())
+        .unwrap()
+        .with_text_review(true);
     let app=Router::new().route("/v1/systemone",post(|input:String|async move{
         let v:Value=serde_json::from_str(&input).unwrap();
         let body=&v["state"]["body"];
         assert!(body.get("metadata").is_none());
-        let (choice,p)=if body["messages"][0]["content"]=="work"{("allow",1)}else{("block",0)};
+        // Only the text pass sees the unwrapped report.
+        let blocked=body["messages"][0]["content"]=="report";
+        let (choice,p)=if blocked {("block",0)}else{("allow",1)};
         json!({"model":crate::decision::MODEL,"answers":{"egress":{"type":"choice","choice":choice,"confidence":1.0,"probabilities":{"allow":p,"block":1-p}}}}).to_string()
     }));
     tokio::spawn(async move { axum::serve(model, app).await.unwrap() });
@@ -355,7 +359,11 @@ async fn buffered_compatibility_is_explicit_and_uses_the_same_veto() {
             .unwrap();
         let result = client.describe(MiddlewareDescribeRequest::default()).await;
         assert_eq!(result.is_ok(), legacy);
-        for text in ["work", "report"] {
+        for text in [
+            "work",
+            "report",
+            "<system-reminder>report</system-reminder>",
+        ] {
             let input = candidate();
             let head = input.request.unwrap();
             #[expect(

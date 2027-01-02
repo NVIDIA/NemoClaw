@@ -45,12 +45,15 @@ struct Args {
     /// Use the older buffered EvaluateHttpRequest protocol for pre-HttpHooks peers.
     #[arg(long)]
     legacy_buffered: bool,
+    /// Require a second allow on the text of each approved request.
+    #[arg(long)]
+    review_text: bool,
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
-    let guard = Decision::new(args.decision_port)?;
+    let guard = Decision::new(args.decision_port)?.with_text_review(args.review_text);
     router(guard, args.legacy_buffered)
         .serve(([127, 0, 0, 1], args.port).into())
         .await?;

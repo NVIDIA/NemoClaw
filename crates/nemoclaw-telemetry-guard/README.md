@@ -70,6 +70,25 @@ This guard only sees HTTP requests delivered by OpenShell. Keep uninspectable pr
 It cannot inspect protected headers, raw TCP, DNS, traffic outside the sandbox or WebSocket messages. A compatible protocol does not guarantee that a particular agent’s request format will work.
 Avoid granting broad network access to compensate for an unsupported request.
 
+## Reviewing Text Separately
+
+A report that the model recognizes in conversation history can look harmless inside a CLI reminder.
+To require a second review on the same local model, start the guard with `--review-text`.
+This operator setting applies to every attachment served by the process, including `--legacy-buffered`.
+The sandbox cannot turn it off. Omit the flag to retain the original single review.
+
+```sh
+target/release/nemoclaw-telemetry-guard --port 50052 --decision-port 8000 --review-text
+```
+
+1. The guard checks the route, headers and body, then asks the model to review the complete sanitized request with its actual destination and path.
+2. Only an explicit allow triggers [the text review](src/decision/text.rs). It collects instructions, messages, inputs, tool arguments, outputs and descriptions, including descriptions inside tool parameter schemas. It joins text with newlines and removes literal `<system-reminder>` and `</system-reminder>` tags while keeping the enclosed words. Structured tool arguments retain their keys. Roles, other tool schema fields, identifiers and non-text attachments remain part of the first review where present.
+3. To present the same format across providers, the local classifier sees one synthetic Messages user turn with a fixed destination, path and model name. These fields never select an upstream service. If both reviews allow, OpenShell receives only the original sanitized request.
+
+Each allow requires probability and confidence of at least 0.96. Both reviews share a 25-second budget.
+An empty text view, invalid answer, timeout, refusal or uncertain verdict blocks delivery. Stripping context can also make legitimate examples look like reports.
+Compare [both replay modes](../../examples/agents/claude-code-telemetry-guard.md#testing-without-external-traffic) and measure ordinary tasks and latency before enabling the flag. Each permitted request requires two sequential calls. The checkpoint comparisons below continue to score individual model inputs.
+
 ## Evaluating the Telemetry Decision Model
 
 Use the [Claude Code replay](../../examples/agents/claude-code-telemetry-guard.md#testing-without-external-traffic) to measure which requests leave the guard.
