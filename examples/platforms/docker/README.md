@@ -6,6 +6,7 @@
 | Scenario | Examples |
 |---|---|
 | Hosted inference without a local GPU | [OpenClaw starter](../../onboarding/openclaw.yaml), with the procedure in this README |
+| Claude Code with hosted inference and a local model that checks outbound requests | [Experimental telemetry guard](../../agents/claude-code-telemetry-guard.md) |
 | A gateway for applications that create their own sandboxes | [Gateway without sandboxes](gateway-only.yaml) |
 | Managed Ollama on DGX Spark | [OpenClaw and Hermes](ollama/dgx-spark/README.md) |
 | Managed vLLM on DGX Spark | [One or several agents and model services](vllm/dgx-spark/README.md) |

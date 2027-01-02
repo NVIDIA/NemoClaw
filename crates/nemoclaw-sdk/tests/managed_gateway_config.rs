@@ -37,6 +37,41 @@ fn gateway_toml(document: &Document) -> toml::Value {
 }
 
 #[test]
+fn claude_code_guard_selects_the_inference_destination_added_by_nemoclaw() {
+    use nemoclaw_sdk::image_runtime::policy_input;
+    use openshell_core::host_pattern::HostSelector;
+
+    let document = Document::parse(
+        include_bytes!("../../../examples/agents/claude-code-telemetry-guard.yaml").as_slice(),
+    )
+    .unwrap();
+    let gateway = gateway_toml(&document);
+    let service = &gateway["openshell"]["supervisor"]["middleware"][0];
+    let input = policy_input(&document, document.sandbox("assistant").unwrap()).unwrap();
+    let policy = input.explicit.unwrap().to_proto().unwrap();
+    assert!(
+        policy.network_policies.is_empty(),
+        "unexpected extra egress"
+    );
+    let guard = policy
+        .network_middlewares
+        .values()
+        .find(|entry| Some(entry.middleware.as_str()) == service["name"].as_str())
+        .expect("the sandbox must bind the registered service");
+    assert_eq!(guard.on_error, "fail_closed");
+    let hosts = guard.endpoints.as_ref().unwrap();
+    let selector = HostSelector::new(&hosts.include, &hosts.exclude).unwrap();
+    let destinations: Vec<_> = input
+        .managed
+        .iter()
+        .flat_map(|rule| &rule.endpoints)
+        .collect();
+    assert_eq!(destinations.len(), 1);
+    let host = destinations[0].host.as_deref().unwrap();
+    assert!(selector.matches(host), "{host} would bypass the guard");
+}
+
+#[test]
 fn authored_tables_reach_the_gateway_file_beside_owned_keys() {
     for driver in ["docker", "podman"] {
         let document = managed(

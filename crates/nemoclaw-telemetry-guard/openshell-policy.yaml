@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Copyright (c) 2027 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# No network grants. Copy the screen entry into your OpenShell policy,
+# remove unused protocols, and set exact provider hosts.
+version: 1
+network_policies: {}
+network_middlewares:
+  screen:
+    middleware: nemoclaw/telemetry-guard
+    config:
+      messages: messages.example.org
+      responses: responses.example.org
+      chat_completions: chat.example.org
+    on_error: fail_closed
+    endpoints:
+      include: ["**"]

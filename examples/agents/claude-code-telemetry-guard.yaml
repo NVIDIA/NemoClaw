@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../schemas/nemoclaw-v1alpha1.schema.json
+
+# Experimental. Follow examples/agents/claude-code-telemetry-guard.md to
+# initialize the gateway and authenticate it to the guard before deploying.
+# Replace the UID, guard URL, and local Claude Code image digest.
+# Set ANTHROPIC_API_KEY on the applying host. Inference can incur charges.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: claude-code-telemetry-guard
+  uid: af32e1e0-5e10-4c36-8819-f0c90d50fc63
+spec:
+  gateway:
+    management: managed
+    target:
+      docker: {}
+    config:
+      openshell.supervisor.middleware:
+        - name: nemoclaw/telemetry-guard
+          grpc_endpoint: https://guard.example.internal:50051
+          binding_policy: exact
+          bindings: [http_request_pre_credentials]
+          max_payload_bytes: 4194304
+          timeout: 30s
+  inferenceProviders:
+    anthropic:
+      provider: anthropic
+      endpoint: https://api.anthropic.com
+      credential:
+        env: ANTHROPIC_API_KEY
+  sandboxes:
+    assistant:
+      image:
+        ref: nc-fabric@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      network:
+        policy:
+          explicit:
+            version: 1
+            filesystem_policy:
+              include_workdir: false
+              read_only: [/usr, /bin, /sbin, /lib, /lib64, /etc, /app, /opt, /proc]
+              read_write: [/sandbox, /tmp, /dev/null, /dev/urandom, /home/node]
+            landlock:
+              compatibility: best_effort
+            process:
+              run_as_user: "10001"
+              run_as_group: "10001"
+            # NemoClaw adds the inference grant for the image's harness executables.
+            network_policies: {}
+            network_middlewares:
+              guard:
+                middleware: nemoclaw/telemetry-guard
+                config:
+                  messages: api.anthropic.com
+                on_error: fail_closed
+                endpoints:
+                  # Match all admitted hosts, including names with multiple labels.
+                  include: ["**"]
+      harness:
+        kind: nvidia.fabric.claude
+        settings:
+          permission_mode: default
+        environment:
+          # Forward OpenShell's inspection CA to the Claude Code subprocess.
+          env_names: [NODE_EXTRA_CA_CERTS]
+          env:
+            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+            CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: "1"
+            CLAUDE_CODE_ENABLE_TELEMETRY: "0"
+            CLAUDE_CODE_ATTRIBUTION_HEADER: "0"
+            CLAUDE_CODE_GATEWAY_HINT_HEADERS: "0"
+            CLAUDE_CODE_GZIP_REQUEST_BODIES: "0"
+            DISABLE_TELEMETRY: "1"
+            DISABLE_ERROR_REPORTING: "1"
+            DISABLE_FEEDBACK_COMMAND: "1"
+      agent:
+        name: main
+        inference:
+          routes:
+            - name: primary
+              providerRef: anthropic
+              overrides:
+                model: claude-sonnet-4-6

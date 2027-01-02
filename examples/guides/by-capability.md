@@ -54,6 +54,7 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 ## Policies and Multiple Sandboxes
 
+- [Claude Code telemetry guard](../agents/claude-code-telemetry-guard.md)
 - [explicit-policy.yaml](../features/explicit-policy.yaml)
 - [multiple-sandboxes.yaml](../features/multiple-sandboxes.yaml)
 - [shared-model.yaml](../platforms/docker/vllm/dgx-spark/shared-model.yaml)

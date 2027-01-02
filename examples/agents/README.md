@@ -3,7 +3,7 @@
 
 # Agent Examples
 
-Each file runs one agent using an existing Docker-backed OpenShell gateway and model endpoint.
+Each file runs one agent. Except for the experimental telemetry guard, these examples use an existing Docker-backed OpenShell gateway and model endpoint.
 For a managed gateway and hosted inference, start with the [Docker example](../platforms/docker/README.md).
 
 ## Choose an Agent
@@ -15,6 +15,7 @@ For a managed gateway and hosted inference, start with the [Docker example](../p
 | [fabric-hermes.yaml](fabric-hermes.yaml) | Hermes with one model route; select a model and context size that meet the [Hermes requirements](../../docs/agents-inference/inference.md#sizing-the-context-for-hermes) |
 | [fabric.yaml](fabric.yaml) | LangChain Deep Agents with one model route |
 | [fabric-claude.yaml](fabric-claude.yaml) | Claude with an Anthropic Messages-compatible endpoint |
+| [claude-code-telemetry-guard.yaml](claude-code-telemetry-guard.yaml) | Experimental Claude Code with a managed gateway and hosted inference. Follow the [guard setup](claude-code-telemetry-guard.md) before deployment. |
 | [fabric-codex.yaml](fabric-codex.yaml) | Codex with an OpenAI Responses-compatible endpoint |
 | [fabric-mini-swe-agent.yaml](fabric-mini-swe-agent.yaml) | Mini SWE Agent with its cost-tracking setting |
 | [fabric-nooa.yaml](fabric-nooa.yaml) | Nooa with the coding-agent workflow target |
@@ -24,6 +25,8 @@ For a managed gateway and hosted inference, start with the [Docker example](../p
 | [fabric-remote-agent.yaml](fabric-remote-agent.yaml) | Fabric's Remote Agent adapter; replace both the inference endpoint and the harness's `settings.base_url` |
 
 ## Prepare and Verify
+
+The following steps apply to the existing gateway examples.
 
 Build the selected harness image and native bundle using the [build guide](../../docs/build-deploy/build.md).
 The existing gateway must have access to that image and a compatible model endpoint.

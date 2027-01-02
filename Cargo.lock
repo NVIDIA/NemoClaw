@@ -305,6 +305,8 @@ dependencies = [
  "http",
  "http-body",
  "http-body-util",
+ "hyper",
+ "hyper-util",
  "itoa",
  "matchit",
  "memchr",
@@ -313,6 +315,7 @@ dependencies = [
  "pin-project-lite",
  "serde_core",
  "sync_wrapper",
+ "tokio",
  "tower",
  "tower-layer",
  "tower-service",
@@ -3297,6 +3300,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "nemoclaw-telemetry-guard"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "clap",
+ "futures-util",
+ "getrandom 0.4.4",
+ "openshell-core",
+ "openshell-policy",
+ "openshell-supervisor-middleware",
+ "prost-types",
+ "reqwest 0.13.5",
+ "rustix",
+ "serde",
+ "serde-saphyr 1.3.0",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "url",
+]
+
+[[package]]
 name = "nemoclaw-test-fixtures"
 version = "0.1.0"
 dependencies = [
@@ -3761,6 +3789,23 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "openshell-supervisor-middleware"
+version = "0.0.0"
+source = "git+https://github.com/ai-openshell/openshell?rev=2b9b535669d7348d109ca3193a8114eb30d53435#2b9b535669d7348d109ca3193a8114eb30d53435"
+dependencies = [
+ "futures",
+ "miette",
+ "openshell-core",
+ "openshell-extension-core",
+ "prost",
+ "prost-types",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tracing",
 ]
 
 [[package]]
@@ -4738,6 +4783,8 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "rustls-platform-verifier",
+ "serde",
+ "serde_json",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
