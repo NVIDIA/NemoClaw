@@ -55,11 +55,28 @@ fn identity(v: &Value, model: &str) -> bool {
     v["model"] == model && v["id"].as_str().is_some_and(|id| !id.is_empty()) && v["error"].is_null()
 }
 
+// Messages can include empty status fields even when the provider has no
+// diagnostics. A populated field or an indirect caller needs its own review.
+fn message_fields(v: &Value, names: &[&str], nullable: &[&str]) -> bool {
+    v.as_object().is_some_and(|m| {
+        m.iter().all(|(k, value)| {
+            names.contains(&k.as_str()) || (value.is_null() && nullable.contains(&k.as_str()))
+        })
+    })
+}
+
+fn direct_tool(block: &Value) -> bool {
+    only(block, &["type", "id", "name", "input", "caller"])
+        && block
+            .get("caller")
+            .is_none_or(|caller| only(caller, &["type"]) && caller["type"] == "direct")
+}
+
 fn messages(v: &Value) -> Option<Output> {
     if v["type"] != "message"
         || v["role"] != "assistant"
         || !v["stop_sequence"].is_null()
-        || !only(
+        || !message_fields(
             v,
             &[
                 "type",
@@ -74,6 +91,7 @@ fn messages(v: &Value) -> Option<Output> {
                 "context_management",
                 "error",
             ],
+            &["diagnostics", "stop_details"],
         )
     {
         return None;
@@ -82,9 +100,7 @@ fn messages(v: &Value) -> Option<Output> {
         return None;
     };
     match v["stop_reason"].as_str()? {
-        "tool_use"
-            if block["type"] == "tool_use" && only(block, &["type", "id", "name", "input"]) =>
-        {
+        "tool_use" if block["type"] == "tool_use" && direct_tool(block) => {
             call(&block["id"], &block["name"], block["input"].clone())
         }
         "end_turn"

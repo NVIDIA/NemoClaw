@@ -255,6 +255,7 @@ Disable subsequent body and credential rewrites that could change the approved d
 
 1. Prepare the [task plan](#authorizing-a-bounded-task-once) in a private file outside the sandbox.
    Use a model ID that the provider returns verbatim. Include the exact initial request and every permitted tool input and result.
+   Preserve the order of the visible headers after request filtering. A different order can cause an approval mismatch even when the field values match.
    Do not include call IDs, turn tokens or provider credentials.
    Supply one JSON object of at most 4 MiB on stdin, then close stdin. The guard reads the plan before listening.
 
@@ -283,6 +284,9 @@ Disable subsequent body and credential rewrites that could change the approved d
 
 **Supported responses.** The [observer](src/observer/mod.rs) accepts a narrow subset of Messages, Chat Completions and Responses JSON and finite server-sent events (SSE), plus JSON token counts.
 Use a single text answer or one local tool call per turn. Tool arguments must be JSON objects with unambiguous keys and no fractional or unsafe integers.
+For Messages, a tool call can omit `caller` or specify exactly `{"type":"direct"}`. The next request must omit `caller` from the reconstructed history.
+The observer accepts `diagnostics` and `stop_details` only when absent or null.
+A final `message_delta` can include a null `delta.container` and an empty `context_management.applied_edits` list. The observer rejects an applied edit.
 Chat and Responses clients must send the compact arguments and exact history the task reviewer constructs.
 The guard refuses parallel calls, mixed tool and text output, unsupported reasoning blocks, uninspectable bodies, trailers and replies over 4 MiB.
 The reply must match the requested streaming mode and use UTF-8.

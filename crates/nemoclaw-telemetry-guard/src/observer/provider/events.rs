@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! A bounded subset of finite server-sent events with one complete provider output.
-use super::{Output, call, identity, only, strict};
+use super::{Output, call, direct_tool, identity, message_fields, only, strict};
 use serde_json::Value;
 
 struct Events<'a> {
@@ -59,7 +59,7 @@ fn messages(events: &mut Events<'_>, model: &str) -> Option<Output> {
     if !only(&start, &["type", "message"])
         || !msg["stop_reason"].is_null()
         || !msg["stop_sequence"].is_null()
-        || !only(
+        || !message_fields(
             msg,
             &[
                 "id",
@@ -73,6 +73,7 @@ fn messages(events: &mut Events<'_>, model: &str) -> Option<Output> {
                 "container",
                 "context_management",
             ],
+            &["diagnostics", "stop_details"],
         )
         || start["type"] != "message_start"
         || !identity(msg, model)
@@ -91,12 +92,7 @@ fn messages(events: &mut Events<'_>, model: &str) -> Option<Output> {
     }
     let block = &open["content_block"];
     let tool = match block["type"].as_str()? {
-        "tool_use"
-            if only(block, &["id", "name", "input", "type"])
-                && block["input"].as_object()?.is_empty() =>
-        {
-            true
-        }
+        "tool_use" if direct_tool(block) && block["input"].as_object()?.is_empty() => true,
         "text" if only(block, &["type", "text"]) && block["text"].is_string() => false,
         _ => return None,
     };
@@ -124,8 +120,18 @@ fn messages(events: &mut Events<'_>, model: &str) -> Option<Output> {
     let stop = events.named(true)?;
     let done = events.named(true)?;
     if stop["type"] != "message_delta"
-        || !only(&stop, &["type", "delta", "usage"])
-        || !only(&stop["delta"], &["stop_reason", "stop_sequence"])
+        || !only(&stop, &["type", "delta", "usage", "context_management"])
+        || stop.get("context_management").is_some_and(|context| {
+            !only(context, &["applied_edits"])
+                || !context["applied_edits"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty)
+        })
+        || !message_fields(
+            &stop["delta"],
+            &["stop_reason", "stop_sequence"],
+            &["container", "stop_details"],
+        )
         || !stop["delta"]["stop_sequence"].is_null()
         || done["type"] != "message_stop"
         || !only(&done, &["type"])

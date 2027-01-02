@@ -150,6 +150,35 @@ fn sse(events: &[Value]) -> Vec<u8> {
 }
 
 #[test]
+fn messages_accept_empty_diagnostics_and_only_direct_calls() {
+    let read =
+        |v: &Value| provider::parse("/v1/messages", "fixture", false, v.to_string().as_bytes());
+    let mut reply = json!({
+        "type":"message","id":"m","model":"fixture","role":"assistant",
+        "stop_reason":"end_turn","diagnostics":null,"stop_details":null,
+        "content":[{"type":"text","text":"READY"}]
+    });
+    assert!(matches!(read(&reply), Some(provider::Output::Final)));
+    for key in ["stop_details", "diagnostics"] {
+        reply[key] = json!({"detail":"unexpected"});
+        assert!(read(&reply).is_none());
+        reply[key] = Value::Null;
+    }
+    reply["stop_reason"] = json!("tool_use");
+    reply["content"] = json!([{"type":"tool_use","name":"Read","id":"c",
+        "input":{"file_path":"a"},"caller":{"type":"direct"}}]);
+    assert!(matches!(read(&reply), Some(provider::Output::Tool(_))));
+    for caller in [
+        json!({"type":"code_execution"}),
+        json!({"type":"direct","id":"nested"}),
+        Value::Null,
+    ] {
+        reply["content"][0]["caller"] = caller;
+        assert!(read(&reply).is_none());
+    }
+}
+
+#[test]
 fn a_stream_cannot_mix_tool_arguments_with_other_output() {
     let mut parts = [
         json!({"type":"message_start","message":{"type":"message","id":"m","model":"fixture","role":"assistant","content":[]}}),
@@ -165,6 +194,39 @@ fn a_stream_cannot_mix_tool_arguments_with_other_output() {
         read(&sse(&parts)),
         Some(provider::Output::Tool(_))
     ));
+    parts[0]["message"]["diagnostics"] = Value::Null;
+    parts[0]["message"]["stop_details"] = Value::Null;
+    parts[1]["content_block"]["caller"] = json!({"type":"direct"});
+    parts[5]["delta"]["container"] = Value::Null;
+    parts[5]["delta"]["stop_details"] = Value::Null;
+    assert!(matches!(
+        read(&sse(&parts)),
+        Some(provider::Output::Tool(_))
+    ));
+    parts[5]["context_management"] = json!({"applied_edits":[]});
+    assert!(matches!(
+        read(&sse(&parts)),
+        Some(provider::Output::Tool(_))
+    ));
+    for context in [
+        json!({"applied_edits":[{}]}),
+        json!({"applied_edits":[],"other":true}),
+    ] {
+        let mut changed = parts.clone();
+        changed[5]["context_management"] = context;
+        assert!(read(&sse(&changed)).is_none());
+    }
+    for (i, parent, field) in [
+        (0, "message", "diagnostics"),
+        (0, "message", "stop_details"),
+        (1, "content_block", "caller"),
+        (5, "delta", "container"),
+        (5, "delta", "stop_details"),
+    ] {
+        let mut changed = parts.clone();
+        changed[i][parent][field] = json!({"type":"code_execution"});
+        assert!(read(&sse(&changed)).is_none(), "{parent}.{field}");
+    }
     assert!(read(&sse(&parts[..6])).is_none());
     parts[2]["delta"]["text"] = json!("smuggled");
     assert!(read(&sse(&parts)).is_none());

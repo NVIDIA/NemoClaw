@@ -17,6 +17,12 @@ OpenShell enforces network policy and presents each admitted HTTP request to the
 The guard accepts only HTTPS POSTs to `api.anthropic.com:443` at `/v1/messages` or `/v1/messages/count_tokens`, optionally with `?beta=true`.
 Event batches, metrics, feedback, preflight lookups, updates, alternate collectors, and unrelated tool traffic cannot use this exception.
 This restriction can disable features such as WebFetch.
+Claude Code can still request settings, policy limits, and a connectivity check with optional traffic disabled.
+The guard blocks those requests. Confirm that your organization can operate without those remote settings before use.
+
+The example registers the request hook only. For a bounded task with preapproved tool inputs and results, [enable provider observation](../../crates/nemoclaw-telemetry-guard/README.md#observing-provider-replies-in-openshell) on a dedicated gateway registration.
+That mode also checks replies and can block an ordinary Claude Code turn that combines commentary with a tool call.
+Verify the final file contents even when a later request fails.
 
 For a candidate request, the guard requires inspectable JSON and waits for the whole body.
 It removes optional client headers, metadata, diagnostics, and the Claude Code billing attribution block.
