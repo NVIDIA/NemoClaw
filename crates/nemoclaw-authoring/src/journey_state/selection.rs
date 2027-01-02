@@ -355,3 +355,12 @@ impl super::resolver::QuestionResolver<'_> {
         self.selection().route_nim()
     }
 }
+
+/// The model name to compare with a model list. Gemini's endpoint adds a
+/// `models/` prefix that the recommended identifiers don't have.
+pub(super) fn model_identifier(preset: Option<ProviderPreset>, model: &str) -> &str {
+    match preset {
+        Some(ProviderPreset::Gemini) => model.strip_prefix("models/").unwrap_or(model),
+        _ => model,
+    }
+}

@@ -2308,6 +2308,26 @@ fn sparse_journey_delegates_suggestions_with_compatible_current_observations() {
 }
 
 #[test]
+fn delegation_accepts_a_gemini_model_listed_with_its_prefix() {
+    let capabilities = Capabilities::available();
+    let mut facts = delegation_facts(&capabilities);
+    facts
+        .state
+        .answer(&capabilities, "inference:preset", Some(json!("gemini")))
+        .unwrap();
+    facts.document = facts
+        .state
+        .resolve(&capabilities)
+        .unwrap()
+        .assessment()
+        .document()
+        .unwrap()
+        .clone();
+    facts.endpoint.as_mut().unwrap().models = vec!["models/gemini-3.6-flash".into()];
+    assert_eq!(facts.delegation_refusal(&capabilities), "delegated");
+}
+
+#[test]
 fn delegation_is_refused_with_the_diagnostic_of_the_one_fact_that_fails() {
     use nemoclaw_sdk::inference_discovery::{AuthenticationStatus, EndpointObservation};
     let capabilities = Capabilities::available();

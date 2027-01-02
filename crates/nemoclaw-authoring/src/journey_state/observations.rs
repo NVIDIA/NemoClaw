@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+use super::selection::model_identifier;
 use super::*;
 use crate::{BUILD_AGENT_IMAGES, BUILD_RUNTIME_IMAGES};
 
@@ -104,11 +105,12 @@ impl JourneyState {
         let Some(path) = self.route_model_path() else {
             return Ok(resolution);
         };
+        let preset = self.catalog_preset();
         // A list with no usable entry says nothing about what the endpoint offers.
         let listed: Vec<&str> = observed
             .models
             .iter()
-            .map(String::as_str)
+            .map(|model| model_identifier(preset, model))
             .filter(|model| {
                 !model.is_empty() && model.len() <= 512 && !model.chars().any(char::is_control)
             })
@@ -118,7 +120,7 @@ impl JourneyState {
         // Endpoints without recommendations offer what they list, and so does
         // a vendor whose endpoint lists none of its recommendations, rather
         // than leaving the user with an empty menu.
-        let vendor = self.catalog_preset().filter(|_| !listed.is_empty());
+        let vendor = preset.filter(|_| !listed.is_empty());
         if let Some(question) = resolution
             .questions
             .iter_mut()
@@ -164,7 +166,7 @@ impl JourneyState {
                 .iter()
                 .any(|question| question.id == path)
             && let Some(model) = self.authored.values.pointer(&path).and_then(Value::as_str)
-            && !listed.contains(&model)
+            && !listed.contains(&model_identifier(preset, model))
         {
             resolution.information.push(
                 "The endpoint's model list does not include the selected model. Check the identifier before you deploy."
@@ -703,7 +705,13 @@ impl JourneyState {
             .ok_or_else(|| {
                 diagnostic("delegation", "Choose a model before delegating settings.")
             })?;
-        if !endpoint.models.iter().any(|advertised| advertised == model) {
+        let preset = self.catalog_preset();
+        let model = model_identifier(preset, model);
+        if !endpoint
+            .models
+            .iter()
+            .any(|advertised| model_identifier(preset, advertised) == model)
+        {
             return Err(diagnostic(
                 "delegation",
                 "The selected model was not advertised by the endpoint.",
