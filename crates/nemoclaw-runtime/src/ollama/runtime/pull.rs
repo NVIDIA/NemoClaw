@@ -110,7 +110,9 @@ async fn pull(
         if progress.error.is_some() {
             return Err(Error::State("Ollama could not pull the pinned model"));
         }
-        succeeded = progress.status == "success";
+        // Success latches: a status line after "success" cannot fail a
+        // completed pull.
+        succeeded |= progress.status == "success";
         if progress.status != last {
             let status: String = progress.status.chars().take(160).collect();
             report("downloading", &status, 0)?;
@@ -295,6 +297,22 @@ mod tests {
         ])
         .await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_trailing_status_after_success_does_not_fail_a_completed_pull() {
+        let (result, _) = run(vec![
+            (200, inventory(None)),
+            (200, inventory(None)),
+            (
+                200,
+                "{\"status\":\"pulling manifest\"}\n{\"status\":\"success\"}\n{\"status\":\"verifying checksum\"}\n".into(),
+            ),
+            (200, inventory(Some(PINNED))),
+            (200, SHOW_ALLOWED.into()),
+        ])
+        .await;
+        result.unwrap();
     }
 
     #[tokio::test]
