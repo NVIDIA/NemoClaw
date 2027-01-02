@@ -126,3 +126,51 @@ fn pi_choices_preserve_native_metadata_and_provider_credentials() {
         doc
     );
 }
+
+#[test]
+fn pi_model_switch_example_projects_routes_and_passes_fabric_assessment() {
+    use nemoclaw_sdk::{
+        discovery::{DiscoveryQuery, plan_queries},
+        fabric_capabilities::{Support, assess_fabric},
+        fabric_catalog::FabricCatalog,
+    };
+    let raw = include_bytes!("../../../examples/features/model-switch-pi.yaml");
+    let value: Value = serde_saphyr::from_slice(raw).unwrap();
+    assert!(
+        jsonschema::validator_for(&input_schema())
+            .unwrap()
+            .is_valid(&value),
+        "model-switch-pi.yaml must satisfy the NemoClaw input schema"
+    );
+    let doc = Document::parse(&raw[..]).expect("model-switch-pi.yaml must parse");
+    let generations: Generations = ["workspace", "provider", "sandbox"]
+        .map(|key| (key.into(), "a".repeat(32)))
+        .into();
+    let rows = targets(&doc, &generations).unwrap();
+    let runtime: Value = nemoclaw_fabric::agent::compose(
+        &rows.iter().find(|row| row.kind == "agent").unwrap().values,
+    )
+    .unwrap();
+    assert_eq!(runtime["harness"]["adapter_id"], "nvidia.fabric.pi");
+    assert_eq!(runtime["harness"]["settings"]["model_switch"]["enabled"], true);
+    assert_eq!(runtime["harness"]["settings"]["model_switch"]["handoff_role"], "fast");
+    assert_eq!(runtime["harness"]["settings"]["model_switch"]["judge_role"], "fast");
+    assert_eq!(runtime["models"]["default"]["model"], "gpt-6.1-sol");
+    assert_eq!(runtime["models"]["smart"]["model"], "gpt-6.1-sol");
+    assert_eq!(runtime["models"]["fast"]["model"], "gpt-6-luna");
+    let mut checked = 0;
+    for query in plan_queries(&doc).unwrap() {
+        let DiscoveryQuery::Fabric(request) = query else {
+            continue;
+        };
+        let report = assess_fabric(FabricCatalog::bundled_ref(), &request.requirements);
+        assert_eq!(
+            report.status,
+            Support::Supported,
+            "bundled catalog must accept Pi model_switch settings: {:?}",
+            report.checks
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 1);
+}

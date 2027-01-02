@@ -3953,6 +3953,33 @@
                 }
               },
               "type": "object"
+            },
+            "model_switch": {
+              "additionalProperties": false,
+              "description": "Automatic same-API hand-off of routine steps from the default frontier model to a cheaper configured model (powered by SoL-Pi v2).",
+              "properties": {
+                "enabled": {
+                  "default": true,
+                  "description": "Enable SoL-Pi v2 Model Switch. Present object is enabled unless this is false.",
+                  "type": "boolean"
+                },
+                "handoff_role": {
+                  "description": "Optional Fabric model role name to use as the cheap hand-off model (must share the default model's wire API).",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "judge_role": {
+                  "description": "Optional Fabric model role name to use as the hand-off/return judge (may use any configured provider and API).",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "summary_role": {
+                  "description": "Optional Fabric model role name to use for compaction summaries (must share the default model's wire API).",
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "type": "object"
             }
           },
           "type": "object"

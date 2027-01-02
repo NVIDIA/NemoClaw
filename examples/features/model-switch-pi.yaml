@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../schemas/nemoclaw-v1alpha1.schema.json
+
+# Pi with SoL-Pi v2 Model Switch: hands routine execution steps from the default
+# frontier model (smart) to a cheaper same-API model (fast) under a cheap judge.
+# Set OPENAI_API_KEY and replace the UID, endpoint, models, and agent image for your environment.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: model-switch-pi
+  uid: 8a4c2f71-9e3d-4b65-a10f-5c7e8d2b4f90
+spec:
+  gateway:
+    management: external
+    target:
+      docker: {}
+    endpoint: http://127.0.0.1:17681
+  inferenceProviders:
+    openai-api:
+      provider: openai
+      endpoint: https://api.openai.com/v1
+      credential:
+        env: OPENAI_API_KEY
+  inferences:
+    sol-pi-switch:
+      default: smart
+      routes:
+        - name: smart
+          providerRef: openai-api
+          overrides:
+            model: gpt-6.1-sol
+            maxTokens: 32768
+            extensions:
+              api: openai-responses
+              context_window: 400000
+              reasoning: true
+              input: ["text", "image"]
+              cost: {input: 2.5, output: 15.0, cacheRead: 0.25, cacheWrite: 0}
+        - name: fast
+          providerRef: openai-api
+          overrides:
+            model: gpt-6-luna
+            maxTokens: 32768
+            extensions:
+              api: openai-responses
+              context_window: 400000
+              reasoning: true
+              input: ["text", "image"]
+              cost: {input: 0.125, output: 0.75, cacheRead: 0.0125, cacheWrite: 0}
+  sandboxes:
+    assistant:
+      image:
+        ref: nc-fabric-pi@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      network:
+        tier: isolated
+      harness:
+        kind: nvidia.fabric.pi
+        settings:
+          model_switch:
+            enabled: true
+            handoff_role: fast
+            judge_role: fast
+      agent:
+        name: main
+        inferenceRef: sol-pi-switch
