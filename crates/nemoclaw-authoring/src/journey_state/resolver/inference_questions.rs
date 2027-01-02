@@ -314,6 +314,7 @@ impl QuestionResolver<'_> {
         else {
             return Vec::new();
         };
+        let model = super::super::selection::model_identifier(Some(preset), model);
         if preset.recommended_models().contains(&model) {
             Vec::new()
         } else {

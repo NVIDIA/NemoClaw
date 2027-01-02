@@ -294,6 +294,66 @@ fn a_vendor_offers_only_its_recommended_models_from_the_endpoint_list() {
     assert!(question.allows_custom_answer());
 }
 
+/// Gemini's endpoint lists `models/gemini-3.6-flash` for the model that a
+/// request names `gemini-3.6-flash`.
+#[test]
+fn gemini_offers_its_recommended_models_from_a_list_of_prefixed_identifiers() {
+    let capabilities = Capabilities::available();
+    let mut state = choose_preset(ProviderPreset::Gemini);
+    let observations = listing(
+        &state,
+        &[
+            "models/gemini-2.5-pro",
+            "models/gemini-3.6-flash",
+            "models/gemini-embedding-001",
+        ],
+    );
+    let resolution = state
+        .resolve_with_observations(&capabilities, &observations)
+        .unwrap();
+    let question = resolution.question(MODEL).unwrap();
+    assert_eq!(
+        question.choices(),
+        [json!("gemini-3.6-flash"), json!("gemini-2.5-pro")]
+    );
+    assert_eq!(question.suggestion(), Some(&json!("gemini-3.6-flash")));
+    for (model, listed, recommended) in [
+        ("gemini-3.6-flash", true, true),
+        ("models/gemini-3.6-flash", true, true),
+        ("gemini-3-flash-preview", false, true),
+        ("models/gemini-embedding-001", true, false),
+    ] {
+        state
+            .answer(&capabilities, MODEL, Some(json!(model)))
+            .unwrap();
+        let resolution = state
+            .resolve_with_observations(&capabilities, &observations)
+            .unwrap();
+        let information = resolution.information().join(" ");
+        assert_eq!(
+            information.contains("does not include the selected model"),
+            !listed,
+            "{model}: {information}"
+        );
+        assert_eq!(
+            information.contains("outside the curated Google Gemini catalog"),
+            !recommended,
+            "{model}: {information}"
+        );
+    }
+
+    // A list without a recommended model is offered without the prefix too.
+    let state = choose_preset(ProviderPreset::Gemini);
+    let observations = listing(&state, &["models/gemini-embedding-001"]);
+    let resolution = state
+        .resolve_with_observations(&capabilities, &observations)
+        .unwrap();
+    assert_eq!(
+        resolution.question(MODEL).unwrap().choices(),
+        [json!("gemini-embedding-001")]
+    );
+}
+
 #[test]
 fn a_recommended_default_the_endpoint_does_not_list_is_not_suggested() {
     let capabilities = Capabilities::available();
