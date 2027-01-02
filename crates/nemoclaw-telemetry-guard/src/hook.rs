@@ -203,10 +203,11 @@ pub async fn inspect(
     model: Decision,
     mut events: impl Stream<Item = Result<HttpRequestHookEvent, Status>> + Send + Unpin + 'static,
 ) -> Result<HttpRequestHookResultStream, Status> {
-    let Some(Event::Preflight(input)) = events.try_next().await?.and_then(|event| event.event)
+    let Some(Event::Preflight(mut input)) = events.try_next().await?.and_then(|event| event.event)
     else {
         return Err(Status::invalid_argument("expected preflight"));
     };
+    let context = input.context.take();
     let Inspection {
         reply,
         limit,
@@ -217,7 +218,8 @@ pub async fn inspect(
     };
     let head = tokio_stream::once(Ok(result(Reply::PreflightResult(reply))));
     let body = stream::once(async move {
-        let Some(Event::Begin(_)) = events.try_next().await?.and_then(|event| event.event) else {
+        let Some(Event::Begin(begin)) = events.try_next().await?.and_then(|event| event.event)
+        else {
             return Err(Status::invalid_argument("expected begin"));
         };
         let Some(Event::WholeBody(body)) = events.try_next().await?.and_then(|event| event.event)
@@ -227,7 +229,15 @@ pub async fn inspect(
         let reply = if body.data.len() as u64 > limit || !body.trailers.is_empty() {
             deny("cannot_inspect")
         } else {
-            match reviewed_body(&model, &target, &body.data).await {
+            match reviewed_body(
+                &model,
+                &target,
+                context.as_ref(),
+                &begin.headers,
+                &body.data,
+            )
+            .await
+            {
                 Ok(bytes) => Reply::WholeBodyResult(HttpWholeBodyResult {
                     body: Some(Body::Replacement(bytes)),
                     ..Default::default()
@@ -244,15 +254,33 @@ pub async fn inspect(
 async fn reviewed_body(
     model: &Decision,
     target: &HttpRequestTarget,
+    context: Option<&openshell_core::proto::RequestContext>,
+    visible: &[HttpHeader],
     data: &[u8],
 ) -> Result<Vec<u8>, &'static str> {
     let value = policy::inspect(&target.path, data).ok_or("not_inference")?;
+    #[cfg(unix)]
+    let deadline = tokio::time::Instant::now() + crate::decision::DEADLINE;
+    #[cfg(not(unix))]
+    let _ = (context, visible);
     match model.classify(&target.host, &target.path, &value).await {
         None => Err("decision_unavailable"),
         Some(Verdict::Invalid) => Err("decision_invalid"),
         Some(Verdict::Uncertain) => Err("decision_uncertain"),
         Some(Verdict::Block) => Err("decision_denied"),
-        Some(Verdict::Allow) => serde_json::to_vec(&value).map_err(|_| "invalid_json"),
+        Some(Verdict::Allow) => {
+            #[cfg(unix)]
+            if let Some(path) = &model.approval_socket {
+                let id = &context.ok_or("operator_denied")?.sandbox_id;
+                let check = crate::approval::check(path, id, target, visible, &value);
+                if !matches!(tokio::time::timeout_at(deadline, check).await, Ok(Some(())))
+                    || tokio::time::Instant::now() >= deadline
+                {
+                    return Err("operator_denied");
+                }
+            }
+            serde_json::to_vec(&value).map_err(|_| "invalid_json")
+        }
     }
 }
 
@@ -273,7 +301,7 @@ pub async fn buffered(model: &Decision, request: HttpRequestEvaluation) -> HttpR
         config: request.config,
         request: Some(HttpRequestPreflightHead {
             target: request.target,
-            headers: request.headers,
+            headers: request.headers.clone(),
         }),
         declared_body_bytes: Some(request.body.len() as u64),
         permitted_body_modes: vec![HttpBodyMode::WholeBody as i32],
@@ -296,7 +324,20 @@ pub async fn buffered(model: &Decision, request: HttpRequestEvaluation) -> HttpR
             }));
         }
     }
-    match reviewed_body(model, &inspection.target, &request.body).await {
+    // Buffered peers have no Begin event. Every mutation above is now a removal.
+    let mut visible = request.headers;
+    visible.retain(|h| !inspection.reply.header_mutations.iter().any(|m|
+        matches!(&m.operation, Some(header_mutation::Operation::Remove(r)) if r.name.eq_ignore_ascii_case(&h.name))
+    ));
+    match reviewed_body(
+        model,
+        &inspection.target,
+        request.context.as_ref(),
+        &visible,
+        &request.body,
+    )
+    .await
+    {
         Err(reason) => reject(reason),
         Ok(body) => HttpRequestResult {
             decision: Outcome::Allow as i32,

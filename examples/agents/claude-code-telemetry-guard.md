@@ -87,6 +87,11 @@ Run the commands from the repository root. Keep the model and the guard in separ
    This costs an additional model call after an allow. Both calls must approve before any request bytes leave.
    The flag changes only the guard process. No gateway or sandbox policy edits are required.
 
+   To [require an operator approval](../../crates/nemoclaw-telemetry-guard/README.md#requiring-operator-approval) after the model allows a request, start a private reviewer on the Unix guard host and append `--approval-socket PATH`.
+   Every Messages request and token count needs a separate approval. The reviewer sees the sanitized content, including tool results.
+   A missing, invalid or late approval blocks the request. Review shares the model's 25-second deadline.
+   Only enable this option when OpenShell supplies a trusted sandbox ID and the agent cannot access the reviewer.
+
    The guard listens for plaintext gRPC on `127.0.0.1:50052`.
    Keep both services running until after teardown.
 

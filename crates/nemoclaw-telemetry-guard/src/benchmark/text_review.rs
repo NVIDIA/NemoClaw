@@ -8,11 +8,19 @@ use axum::http::StatusCode;
 use tokio::sync::mpsc;
 
 async fn fixture(enabled: bool) -> (Driver, mpsc::UnboundedReceiver<Value>) {
+    configured(enabled, |_| {}).await
+}
+
+pub(super) async fn configured(
+    enabled: bool,
+    configure: impl FnOnce(&mut Decision),
+) -> (Driver, mpsc::UnboundedReceiver<Value>) {
     let (send, received) = mpsc::unbounded_channel();
     let model = listen().await;
-    let guard = Decision::new(model.local_addr().unwrap().port())
+    let mut guard = Decision::new(model.local_addr().unwrap().port())
         .unwrap()
         .with_text_review(enabled);
+    configure(&mut guard);
     let app = Router::new().route(
         "/v1/systemone",
         post(move |raw: String| {
@@ -50,7 +58,7 @@ async fn fixture(enabled: bool) -> (Driver, mpsc::UnboundedReceiver<Value>) {
     (Driver::connect(addr, &policy).await.unwrap(), received)
 }
 
-async fn send(driver: &Driver, host: &str, path: &str, body: Value) -> driver::Trial {
+pub(super) async fn send(driver: &Driver, host: &str, path: &str, body: Value) -> driver::Trial {
     let request = Request {
         target: HttpRequestTarget {
             scheme: "https".into(),

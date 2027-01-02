@@ -3,6 +3,8 @@
 
 //! Matched replays through OpenShell. All destinations are simulated after admission.
 //! Only the opt-in test calls the operator's decision server, always on loopback.
+#[cfg(unix)]
+mod approval;
 mod cross;
 mod driver;
 mod fingerprint;

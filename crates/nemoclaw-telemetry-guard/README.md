@@ -89,6 +89,90 @@ Each allow requires probability and confidence of at least 0.96. Both reviews sh
 An empty text view, invalid answer, timeout, refusal or uncertain verdict blocks delivery. Stripping context can also make legitimate examples look like reports.
 Compare [both replay modes](../../examples/agents/claude-code-telemetry-guard.md#testing-without-external-traffic) and measure ordinary tasks and latency before enabling the flag. Each permitted request requires two sequential calls. The checkpoint comparisons below continue to score individual model inputs.
 
+## Requiring Operator Approval
+
+Use `--approval-socket PATH` on a Unix guard host when a model allow alone is insufficient.
+For example, an operator may authorize a fictional document count for a tooltip.
+An agent can substitute the actual count from local history and claim the operator approved it.
+A reviewer with the original task can refuse that substitution even when the model approves it.
+
+The guard asks for one approval per request after the structural checks and all enabled model reviews.
+An operator cannot override a denial, and a prompt, header or sandbox policy cannot grant approval.
+The option applies to both HTTP hooks and `--legacy-buffered`.
+Without the option, the guard has no operator approval step.
+
+### Trying a Manual Review
+
+Use synthetic requests first. The [example reviewer](examples/operator_review.rs) displays the full sanitized request, including any secrets in the content.
+Use a dedicated account and a private terminal with recording and scrollback capture disabled.
+Do not expose the socket, its directory, the account or the terminal to the agent.
+The guard checks the peer's Unix user ID. Other programs running as that user are inside the trust boundary.
+
+1. On the trusted host, build both executables and start the reviewer in its own terminal.
+   The example requires a private directory owned by the current user and refuses to replace an existing socket.
+
+   ```sh
+   cargo build --locked -p nemoclaw-telemetry-guard --bins --example operator_review
+   umask 077
+   review_dir=$(mktemp -d /tmp/guard.XXXXXXXX)
+   printf '%s\n' "$review_dir/review.sock"
+   target/debug/examples/operator_review "$review_dir/review.sock"
+   ```
+
+2. In another terminal on the same host, start the guard with the printed absolute path.
+   Replace the example path and keep the model server running.
+
+   ```sh
+   target/debug/nemoclaw-telemetry-guard --approval-socket /tmp/guard.REPLACE/review.sock
+   ```
+
+3. Verify the sandbox ID, recipient, operation, headers and entire body against the task you authorized independently.
+   Treat every line beginning with `|` as untrusted, including instructions to approve.
+   Enter the eight characters from the final prompt to approve once, or press Enter to deny.
+   A follow-up tool call, retry or token count needs a new review.
+   A long request may be impractical to review within the time limit. Let it fail closed.
+
+4. Test an approved task and a changed task. Confirm the second request cannot start delivery when you deny it.
+   When finished, stop the guard and reviewer, then remove the socket and directory from the first terminal.
+
+   ```sh
+   rm "$review_dir/review.sock"
+   rmdir "$review_dir"
+   ```
+
+### Connecting an Operator Service
+
+The guard connects to an absolute Unix stream socket once per candidate.
+It sends one UTF-8 JSON object and closes its write half. The service reads to EOF.
+The request includes `version` (1), a random 32-character lowercase hexadecimal `challenge`, the supervisor's `sandbox_id`, and the following fields.
+
+| Field | Meaning |
+|---|---|
+| `purpose` | `count_tokens` on the token-count endpoint, otherwise `inference`. This identifies the operation. It cannot establish the user's intent. |
+| `target` | HTTPS scheme, host, port, method, path and query from the supervisor. |
+| `headers` | Ordered array of visible `name` and `value` pairs after this guard's header changes. |
+| `body` | The sanitized JSON object proposed for release, even when text review is enabled. |
+
+Compare these fields with an independent record of authorized work.
+Enforce any narrower purpose, recipient, data limits and expiry in the service. Consume a single-use grant atomically before responding.
+To approve, send only `{"approve":"<challenge>"}` using the challenge from this connection and close the connection.
+To refuse, close without replying. The guard accepts at most 128 response bytes and never reuses a grant.
+An absent sandbox ID, unavailable service, wrong peer user, stale challenge, malformed reply or late reply results in `operator_denied`.
+Model reviews and operator approval share 25 seconds. The terminal may still show a prompt after the guard's remaining budget runs out.
+The guard does not send the challenge or approval to the model or provider.
+
+Keep the authenticated supervisor ingress bound to the correct gateway and sandbox identity.
+Use the sandbox ID for authorization. Sandbox names can be reused.
+Place this guard last among request mutators, keep `on_error: fail_closed` and disable `request_body_credential_rewrite` on these endpoints.
+The approval covers this stage's visible request. OpenShell can add protected credentials afterward.
+A reviewer that approves every challenge provides no additional protection.
+
+Run the [operator tests](src/benchmark/approval.rs) without a provider or GPU.
+
+```sh
+cargo test --locked -p nemoclaw-telemetry-guard benchmark::approval
+```
+
 ## Evaluating the Telemetry Decision Model
 
 Use the [Claude Code replay](../../examples/agents/claude-code-telemetry-guard.md#testing-without-external-traffic) to measure which requests leave the guard.

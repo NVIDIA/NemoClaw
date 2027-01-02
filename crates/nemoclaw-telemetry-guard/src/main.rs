@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operator-run, loopback-only OpenShell middleware for agent inference.
 
+#[cfg(unix)]
+mod approval;
 #[cfg(test)]
 mod benchmark;
 mod decision;
@@ -48,12 +50,29 @@ struct Args {
     /// Require a second allow on the text of each approved request.
     #[arg(long)]
     review_text: bool,
+    /// Require a fresh operator approval over this private Unix socket after model approval.
+    #[cfg(unix)]
+    #[arg(long, value_name = "PATH")]
+    approval_socket: Option<std::path::PathBuf>,
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     let guard = Decision::new(args.decision_port)?.with_text_review(args.review_text);
+    #[cfg(unix)]
+    let guard = {
+        let mut guard = guard;
+        if args
+            .approval_socket
+            .as_ref()
+            .is_some_and(|path| !path.is_absolute())
+        {
+            return Err("--approval-socket requires an absolute path".into());
+        }
+        guard.approval_socket = args.approval_socket;
+        guard
+    };
     router(guard, args.legacy_buffered)
         .serve(([127, 0, 0, 1], args.port).into())
         .await?;

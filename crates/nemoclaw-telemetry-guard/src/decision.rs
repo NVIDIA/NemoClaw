@@ -6,7 +6,7 @@ mod text;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-const DEADLINE: std::time::Duration = std::time::Duration::from_secs(25);
+pub(crate) const DEADLINE: std::time::Duration = std::time::Duration::from_secs(25);
 
 pub const MODEL: &str = "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16";
 
@@ -15,6 +15,8 @@ pub struct Decision {
     client: reqwest::Client,
     port: u16,
     review_text: bool,
+    #[cfg(unix)]
+    pub(crate) approval_socket: Option<std::path::PathBuf>,
 }
 
 impl Decision {
@@ -29,6 +31,8 @@ impl Decision {
             client,
             port,
             review_text: false,
+            #[cfg(unix)]
+            approval_socket: None,
         })
     }
 
