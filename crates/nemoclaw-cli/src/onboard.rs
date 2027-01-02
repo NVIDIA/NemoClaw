@@ -716,19 +716,44 @@ async fn select_launch_choice<R: AsyncBufRead + Unpin>(
             choice.detail
         );
     }
-    let _ = write!(prompts, "  Choose [1-{}]: ", choices.len());
-    let _ = prompts.flush();
-    let line = tokio::select! {
-        biased;
-        () = cancel.cancelled() => return None,
-        line = lines.next_line() => line.ok().flatten(),
-    }?;
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return Some(LaunchAction::ExitAndShowCommands);
+    read_launch_choice(choices, lines, prompts, cancel).await
+}
+
+/// Reads launch-menu answers from `lines` until the reader yields a blank
+/// line (the exit choice), a valid number, EOF, or cancellation. Invalid
+/// input re-prompts instead of ending onboarding, which the caller treats
+/// like a deliberate exit. Kept separate from the terminal check in
+/// `select_launch_choice` so the non-terminal path is testable without a
+/// terminal.
+async fn read_launch_choice<R: AsyncBufRead + Unpin>(
+    choices: &[LaunchChoice],
+    lines: &mut Lines<R>,
+    prompts: &mut impl Write,
+    cancel: &CancellationToken,
+) -> Option<LaunchAction> {
+    loop {
+        let _ = write!(prompts, "  Choose [1-{}]: ", choices.len());
+        let _ = prompts.flush();
+        let line = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return None,
+            line = lines.next_line() => line.ok().flatten(),
+        };
+        let line = line?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return Some(LaunchAction::ExitAndShowCommands);
+        }
+        if let Some(index) = trimmed
+            .parse::<usize>()
+            .ok()
+            .and_then(|index| index.checked_sub(1))
+            .and_then(|index| choices.get(index))
+        {
+            return Some(index.action.clone());
+        }
+        let _ = writeln!(prompts, "  Enter a number from 1 to {}.", choices.len());
     }
-    let index = trimmed.parse::<usize>().ok()?.checked_sub(1)?;
-    choices.get(index).map(|choice| choice.action.clone())
 }
 
 fn write_saved_failure(
@@ -1392,5 +1417,57 @@ mod tests {
                 "127.0.0.1:9119".into(),
             ]
         );
+    }
+
+    fn launch_choices() -> Vec<LaunchChoice> {
+        vec![
+            LaunchChoice {
+                label: "Exit".into(),
+                detail: "show commands".into(),
+                action: LaunchAction::ExitAndShowCommands,
+            },
+            LaunchChoice {
+                label: "Shell".into(),
+                detail: "open a shell".into(),
+                action: LaunchAction::OpenShell {
+                    notice: String::new(),
+                    args: vec![],
+                    open_url: None,
+                    forward_later: None,
+                },
+            },
+        ]
+    }
+
+    #[tokio::test]
+    async fn launch_menu_reprompts_on_invalid_choice() {
+        let choices = launch_choices();
+        let mut lines = tokio::io::BufReader::new(&b"9\nabc\n0\n2\n"[..]).lines();
+        let mut prompts = Vec::new();
+        let cancel = CancellationToken::new();
+        let picked = read_launch_choice(&choices, &mut lines, &mut prompts, &cancel).await;
+        assert_eq!(picked, Some(choices[1].action.clone()));
+        let text = String::from_utf8(prompts).unwrap();
+        assert_eq!(text.matches("Choose [1-2]").count(), 4);
+    }
+
+    #[tokio::test]
+    async fn launch_menu_blank_line_exits() {
+        let choices = launch_choices();
+        let mut lines = tokio::io::BufReader::new(&b"\n"[..]).lines();
+        let mut prompts = Vec::new();
+        let cancel = CancellationToken::new();
+        let picked = read_launch_choice(&choices, &mut lines, &mut prompts, &cancel).await;
+        assert_eq!(picked, Some(LaunchAction::ExitAndShowCommands));
+    }
+
+    #[tokio::test]
+    async fn launch_menu_eof_returns_none() {
+        let choices = launch_choices();
+        let mut lines = tokio::io::BufReader::new(&b""[..]).lines();
+        let mut prompts = Vec::new();
+        let cancel = CancellationToken::new();
+        let picked = read_launch_choice(&choices, &mut lines, &mut prompts, &cancel).await;
+        assert_eq!(picked, None);
     }
 }
